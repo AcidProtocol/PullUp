@@ -1,5 +1,5 @@
 // Places are real; coordinates and walk times are approximate.
-// Crowds, deals, prices, tags, reports and friends are SAMPLE DATA, not confirmed by any business.
+// Crowds, prices, tags, reports and friends are SAMPLE DATA, not confirmed by any business.
 
 export const SCHOOLS = [
   { id: "eastlake", name: "Eastlake High School", short: "Eastlake" },
@@ -49,7 +49,7 @@ export type Spot = {
   range: string;
   categories: CategoryId[];
   transit: Transit[];
-  deal?: { title: string; detail: string };
+  openingHours?: string;
   vibe: string;
   soundtrack: string[];
   base: Partial<Record<SchoolId, number>>;
@@ -68,7 +68,6 @@ export const SPOTS: Spot[] = [
   { id: "met-market", name: "Metropolitan Market", kind: "Grocery & deli", where: "301 228th Ave SE",
     lat: 47.607, lng: -122.0343, price: "$", from: 4, range: "$4–14", categories: ["under12", "study"],
     transit: [{ route: "269", walkMin: 3, stop: "228th Ave" }],
-    deal: { title: "2 cookies for $4", detail: "After 2:30 PM with student ID" },
     vibe: "Warm cookies and the hot bar.", soundtrack: ["Soft pop"], base: { eastlake: 9, skyline: 3, tesla: 1 }, peakHour: 15 },
   { id: "pine-lake", name: "Pine Lake Park", kind: "Lake & fields", where: "228th Ave SE at Pine Lake",
     lat: 47.5879, lng: -122.0388, price: "Free", from: 0, range: "Free", categories: ["under12", "outdoor"],
@@ -78,24 +77,20 @@ export const SPOTS: Spot[] = [
   { id: "highlands", name: "Issaquah Highlands", kind: "Shops & movies", where: "NE Park Dr, Issaquah",
     lat: 47.5434, lng: -122.015, price: "$$", from: 10, range: "$10–30", categories: ["postgame", "latenight"],
     transit: [{ route: "269", walkMin: 6, stop: "Highlands Park & Ride" }, { route: "556", walkMin: 6, stop: "Highlands Park & Ride" }],
-    deal: { title: "$8 student movie night", detail: "Thursdays with student ID" },
     vibe: "Walkable strip with food and a theater.", soundtrack: ["Hype", "2010s throwbacks"],
     base: { eastlake: 9, skyline: 15, issaquah: 11, newport: 2, redmond: 1 }, peakHour: 20 },
   { id: "pagliacci", name: "Pagliacci Pizza", kind: "Pizza", where: "22830 NE 8th St",
     lat: 47.6178, lng: -122.0323, price: "$", from: 5, range: "$5–16", categories: ["under12", "postgame", "latenight"],
     transit: [{ route: "269", walkMin: 3, stop: "NE 8th St" }],
-    deal: { title: "Slice + drink $7", detail: "Weekdays 2–5 PM" },
     vibe: "Fast slices, quick table turnover.", soundtrack: ["Classic rock"], base: { eastlake: 8, redmond: 3, tesla: 2 }, peakHour: 18 },
   { id: "zeeks", name: "Zeeks Pizza", kind: "Pizza", where: "22610 SE 4th St",
     lat: 47.6058, lng: -122.0384, price: "$$", from: 12, range: "$12–28", categories: ["postgame", "latenight"],
     transit: [{ route: "269", walkMin: 4, stop: "SE 4th St" }],
-    deal: { title: "Free breadsticks", detail: "Groups of 4+ after home games" },
     vibe: "The big-table spot after a game.", soundtrack: ["Hype", "Hip-hop"],
     base: { eastlake: 15, skyline: 4, redmond: 2, issaquah: 1 }, peakHour: 21 },
   { id: "tea-talk", name: "Tea Talk", kind: "Boba", where: "711 228th Ave NE",
     lat: 47.6166, lng: -122.0357, price: "$", from: 7, range: "$7–10", categories: ["boba", "under12", "study"],
     transit: [{ route: "269", walkMin: 2, stop: "228th Ave NE" }],
-    deal: { title: "Free topping", detail: "With any large drink, 3–6 PM" },
     vibe: "Brown sugar boba and homework tables.", soundtrack: ["Lo-fi", "K-pop"],
     base: { eastlake: 11, redmond: 4, tesla: 3, bellevue: 1, interlake: 2 }, peakHour: 16 },
   { id: "mercurys", name: "Mercury's Coffee", kind: "Coffee", where: "22631 NE Inglewood Hill Rd",

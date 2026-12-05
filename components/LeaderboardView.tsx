@@ -1,17 +1,17 @@
 "use client";
 import { useState } from "react";
-import { SCHOOLS, SPOTS, schoolName, type SchoolFilter, type SchoolId } from "@/lib/spots";
+import { SCHOOLS, schoolName, type SchoolFilter, type SchoolId, type Spot } from "@/lib/spots";
 import type { Snapshot, Store } from "@/lib/supabase";
 
-type Props = { snap: Snapshot; school: SchoolFilter; onOpen: (id: string) => void; act: (fn: (s: Store) => Promise<void>, done?: string) => void };
+type Props = { snap: Snapshot; school: SchoolFilter; spots: Spot[]; onOpen: (id: string) => void; act: (fn: (s: Store) => Promise<void>, done?: string) => void };
 
-export default function LeaderboardView({ snap, school, onOpen, act }: Props) {
+export default function LeaderboardView({ snap, school, spots, onOpen, act }: Props) {
   const [board, setBoard] = useState<"turf" | "scouts">("turf");
   const [handle, setHandle] = useState(snap.profile.username);
   const [friend, setFriend] = useState("");
   const standings = SCHOOLS.map((s) => ({
     ...s, visits: snap.turf.filter((t) => t.school === s.id).reduce((n, t) => n + t.visits, 0),
-    owns: SPOTS.filter((p) => {
+    owns: spots.filter((p) => {
       const rows = snap.turf.filter((t) => t.spotId === p.id).sort((a, b) => b.visits - a.visits);
       return rows[0]?.school === s.id && rows[0].visits > (rows[1]?.visits ?? 0); // ties own nothing
     }),

@@ -1,6 +1,12 @@
 "use client";
+import { hoursLabel, isOpenNow } from "@/lib/hours";
 import { forecast, localTime } from "@/lib/intel";
 import type { Spot } from "@/lib/spots";
+
+export function HoursBadge({ spot }: { spot: Spot }) {
+  const open = isOpenNow(spot.openingHours);
+  return <span className={`hours ${open === true ? "open" : open === false ? "shut" : "unk"}`}>{hoursLabel(open)}</span>;
+}
 
 export function Icon({ d, size = 16 }: { d: string; size?: number }) {
   return (<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>);

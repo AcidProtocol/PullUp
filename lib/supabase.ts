@@ -66,6 +66,20 @@ function demoSnapshot(): Snapshot {
     if (l.going === s.id) e.now[l.profile.school] = (e.now[l.profile.school] ?? 0) + 1;
     live[s.id] = e;
   }
+  const extraIds = new Set<string>([...(l.going ? [l.going] : []), ...Object.keys(l.reports)]);
+  for (const id of extraIds) {
+    if (live[id]) continue;
+    const e = emptyLive();
+    const mine = l.reports[id];
+    if (mine && now - mine.at < 7200000) {
+      e.reports.wait[mine.wait] = 1;
+      e.reports.noise[mine.noise] = 1;
+      e.reports.lingerYes = mine.linger ? 1 : 0;
+      e.reports.total = 1;
+    }
+    if (l.going === id) e.now[l.profile.school] = 1;
+    live[id] = e;
+  }
   const turf: Turf[] = SPOTS.flatMap((s) => SCHOOLS.filter((k) => s.base[k.id]).map((k) => ({
     school: k.id, spotId: s.id, visits: Math.round(s.base[k.id]! * (6 + hash(k.id + s.id) * 3)) + (l.going === s.id && l.profile.school === k.id ? 1 : 0),
   })));
@@ -114,12 +128,12 @@ function liveStore(db: SupabaseClient): Store {
       ]);
       const live: LiveMap = Object.fromEntries(SPOTS.map((s) => [s.id, emptyLive()]));
       for (const r of pulseRows as any[]) {
-        if (!live[r.spot_id]) continue;
+        if (!live[r.spot_id]) live[r.spot_id] = emptyLive();
         live[r.spot_id].now[r.school as SchoolId] = r.now_count;
         live[r.spot_id].hourAgo[r.school as SchoolId] = r.hour_ago_count;
       }
       for (const r of reportRows as any[]) {
-        if (!live[r.spot_id]) continue;
+        if (!live[r.spot_id]) live[r.spot_id] = emptyLive();
         live[r.spot_id].reports = {
           wait: { none: r.wait_none, short: r.wait_short, long: r.wait_long },
           noise: { quiet: r.quiet, buzzing: r.buzzing, loud: r.loud }, lingerYes: r.linger_yes, total: r.total,
@@ -149,7 +163,11 @@ function liveStore(db: SupabaseClient): Store {
       if (p.username) row.username = p.username;
       if (p.school) row.school = p.school;
       if (p.ghost !== undefined) row.ghost_mode = p.ghost;
-      ok(await db.from("profiles").update(row).eq("id", me));
+      const res = await db.from("profiles").update(row).eq("id", me);
+      if (res.error) {
+        if (/duplicate|unique|23505/i.test(res.error.message)) throw new Error("That handle is already taken — try adding a number.");
+        throw new Error(res.error.message);
+      }
     },
     async dropSquad(spotId, message) { await uid(); ok(await db.from("squad_drops").insert({ spot_id: spotId, message: message.slice(0, 60) })); },
     async endSquad(id) { ok(await db.from("squad_drops").delete().eq("id", id)); },

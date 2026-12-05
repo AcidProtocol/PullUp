@@ -1,47 +1,61 @@
 "use client";
 import { useEffect, useState } from "react";
 import CategoryBar from "./CategoryBar";
-import { Sparkline } from "./ui";
-import { ask, count, inCategory, planMove, pulse, rank, velocity } from "@/lib/intel";
-import { SPOTS, schoolName, type CategoryId, type SchoolFilter } from "@/lib/spots";
+import { HoursBadge, Sparkline } from "./ui";
+import { ask, count, inCategory, planMove, pulse, rankSmart, velocity, type Weather } from "@/lib/intel";
+import { schoolName, type CategoryId, type SchoolFilter, type Spot } from "@/lib/spots";
 import type { Snapshot } from "@/lib/supabase";
 
-type Props = { snap: Snapshot; school: SchoolFilter; category: CategoryId; onCategory: (c: CategoryId) => void; onOpen: (id: string) => void };
+type Props = { snap: Snapshot; school: SchoolFilter; category: CategoryId; spots: Spot[]; onCategory: (c: CategoryId) => void; onOpen: (id: string) => void };
 type Plan = ReturnType<typeof planMove>;
 type Answer = ReturnType<typeof ask>;
 const PROMPTS = ["Where is chill to study right now under $10?", "Boba I can walk to", "Late food after the game"];
 
-async function pulseApi<T>(body: object, fallback: () => T): Promise<T> {
-  try {
-    const r = await fetch("/api/ai-pulse", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(4000) });
-    return r.ok ? await r.json() : fallback();
-  } catch { return fallback(); } // offline: same rules, no weather
+function compactLive(live: Snapshot["live"]) {
+  return Object.fromEntries(Object.entries(live).filter(([, v]) => Object.values(v.now).some((n) => n) || v.reports.total > 0));
 }
 
-export default function ForYouView({ snap, school, category, onCategory, onOpen }: Props) {
+async function pulseApi<T>(body: object, fallback: () => T): Promise<T> {
+  try {
+    const r = await fetch("/api/ai-pulse", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(8000) });
+    return r.ok ? await r.json() : fallback();
+  } catch { return fallback(); }
+}
+
+export default function ForYouView({ snap, school, category, spots, onCategory, onOpen }: Props) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [q, setQ] = useState("");
   const [answer, setAnswer] = useState<Answer | null>(null);
+  const [sky, setSky] = useState<Weather>(null);
 
   useEffect(() => {
     let on = true;
-    pulseApi({ kind: "planner", school, live: snap.live }, () => planMove(snap.live, school, null)).then((p) => on && setPlan(p));
+    const live = compactLive(snap.live);
+    pulseApi({ kind: "planner", school, live }, () => planMove(snap.live, school, null, spots)).then((p) => {
+      if (!on) return;
+      setPlan(p);
+      if (p.weather) setSky(p.weather);
+    });
     return () => { on = false; };
-  }, [snap, school]);
+  }, [snap, school, spots]);
 
   const run = async (text: string) => {
     if (!text.trim()) return;
     setQ(text);
-    setAnswer(await pulseApi({ kind: "ask", question: text, school, live: snap.live }, () => ask(text, snap.live, school)));
+    setAnswer(await pulseApi({ kind: "ask", question: text, school, live: compactLive(snap.live) }, () => ask(text, snap.live, school, spots)));
   };
-  const feed = rank(SPOTS.filter((s) => inCategory(s, category)), snap.live, school);
+  const order = new Map((plan?.feed ?? []).map((id, i) => [id, i]));
+  const matching = spots.filter((s) => inCategory(s, category));
+  const feed = order.size
+    ? [...matching].sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity) || a.name.localeCompare(b.name))
+    : rankSmart(matching, snap.live, school, sky);
 
   return (
     <div className="view">
       <h2 className="serif title">For You</h2>
       {plan ? (
         <button className="planner" onClick={() => onOpen(plan.spotId)}>
-          <span className="planner-kicker">{plan.title}</span>
+          <span className="planner-kicker">{plan.title}{sky ? ` · ${Math.round(sky.tempF)}°F${sky.sky ? ` ${sky.sky}` : ""}` : ""}</span>
           <strong className="serif">{plan.headline}</strong>
           {plan.reasons.map((r) => <span key={r}>{r}</span>)}
           {plan.lastBus && <span className="planner-warn">{plan.lastBus}</span>}
@@ -56,18 +70,18 @@ export default function ForYouView({ snap, school, category, onCategory, onOpen 
       {answer && (
         <div className="card" aria-live="polite">
           <p>{answer.answer}</p>
-          {answer.picks.map((p) => { const s = SPOTS.find((x) => x.id === p.spotId)!; return (
+          {answer.picks.map((p) => { const s = spots.find((x) => x.id === p.spotId); if (!s) return null; return (
             <button key={p.spotId} className="pick" onClick={() => onOpen(p.spotId)}><strong className="serif">{s.name}</strong><span className="fine">{p.why}</span></button>
           ); })}
         </div>
       )}
-      <p className="fine">Answers come from PullUp&apos;s own rules over crowd data. Nothing is sent to an AI company.</p>
+      <p className="fine">Answers come from PullUp&apos;s own rules over crowd data, school hours, and live Sammamish weather. Nothing is sent to an AI company.</p>
 
-      <CategoryBar snap={snap} school={school} value={category} onChange={onCategory} />
+      <CategoryBar snap={snap} school={school} spots={spots} value={category} onChange={onCategory} />
       {feed.map((s) => { const v = velocity(snap.live, s.id, school); return (
-        <button key={s.id} className={`card venue ${s.deal ? "foil" : ""}`} onClick={() => onOpen(s.id)}>
+        <button key={s.id} className="card venue" onClick={() => onOpen(s.id)}>
           <span className="venue-top"><strong className="serif">{s.name}</strong><span className="num count-tag">{count(snap.live, s.id, school)}</span></span>
-          <span className="meta">{s.kind}<span className="num">{s.range}</span><span><span className="num">{v > 0 ? `+${v}` : v}</span> this hour, {schoolName(school)}</span></span>
+          <span className="meta">{s.kind}<span className="num">{s.range}</span><HoursBadge spot={s} /><span><span className="num">{v > 0 ? `+${v}` : v}</span> this hour, {schoolName(school)}</span></span>
           <span>{pulse(s, snap.live, school).summary}</span>
           <Sparkline spot={s} />
         </button>

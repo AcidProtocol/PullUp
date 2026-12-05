@@ -5,12 +5,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CategoryBar from "@/components/CategoryBar";
 import ForYouView from "@/components/ForYouView";
 import LeaderboardView from "@/components/LeaderboardView";
+import Onboarding, { needsOnboarding } from "@/components/Onboarding";
 import SpotDrawer from "@/components/SpotDrawer";
-import { Icon, Sparkline, TransitBadges } from "@/components/ui";
+import { HoursBadge, Icon, Sparkline, TransitBadges } from "@/components/ui";
 import type { Theme } from "@/components/PullUpMap3D";
-import { count, inCategory, pulse, rank, velocity } from "@/lib/intel";
+import { count, emptyLive, inCategory, pulse, rank, velocity } from "@/lib/intel";
 import { clock, feet, fetchRoute, guidance, metersBetween, type LngLat, type Mode, type Route } from "@/lib/route";
-import { EASTLAKE_HS, SCHOOLS, SPOTS, TRANSIT_FILTERS, onTransit, walkableFromEastlake, type CategoryId, type SchoolFilter, type TransitId } from "@/lib/spots";
+import { EASTLAKE_HS, SCHOOLS, SPOTS, TRANSIT_FILTERS, onTransit, walkableFromEastlake, type CategoryId, type SchoolFilter, type Spot, type TransitId } from "@/lib/spots";
 import { demo, getStore, type Snapshot, type Store } from "@/lib/supabase";
 
 const PullUpMap3D = dynamic(() => import("@/components/PullUpMap3D"), { ssr: false, loading: () => <div className="map map-loading">Loading map…</div> });
@@ -21,6 +22,7 @@ const SCHOOL_START: LngLat = [EASTLAKE_HS[1], EASTLAKE_HS[0]];
 export default function Home() {
   const store = useRef<Store | null>(null);
   const [snap, setSnap] = useState<Snapshot | null>(null);
+  const [catalog, setCatalog] = useState<Spot[]>(SPOTS);
   const [offline, setOffline] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>("day");
@@ -29,7 +31,7 @@ export default function Home() {
   const [school, setSchool] = useState<SchoolFilter>("all");
   const [category, setCategory] = useState<CategoryId>("trending");
   const [transit, setTransit] = useState<TransitId | null>(null);
-  const [dealsOnly, setDealsOnly] = useState(false);
+  const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [me, setMe] = useState<LngLat | null>(null);
   const [nav, setNav] = useState<{ route: Route; spotId: string; gps: boolean; step: number } | null>(null);
@@ -37,6 +39,7 @@ export default function Home() {
   const [routeError, setRouteError] = useState<string | null>(null);
   const lastReroute = useRef(0);
   const request = useRef(0);
+  const deep = useRef<string | null>(null);
 
   /* Data: first load, 60 s heartbeat, realtime, manual refresh */
   const refresh = useCallback(async () => {
@@ -44,7 +47,6 @@ export default function Home() {
     try { setSnap(await s.snapshot()); setOffline(null); }
     catch (e) {
       setOffline(e instanceof Error ? e.message : "Can't reach the server");
-      // First load failed: fall back to sample state so the app still opens.
       if (s.mode === "live") setSnap((prev) => { if (prev) return prev; store.current = demo; demo.snapshot().then(setSnap); return prev; });
     }
   }, []);
@@ -56,6 +58,20 @@ export default function Home() {
     document.addEventListener("visibilitychange", wake);
     return () => { clearInterval(beat); off(); document.removeEventListener("visibilitychange", wake); };
   }, [refresh]);
+
+  useEffect(() => {
+    deep.current = new URLSearchParams(window.location.search).get("spot");
+    fetch("/api/places", { signal: AbortSignal.timeout(20000) })
+      .then((r) => r.ok ? r.json() : null)
+      .then((d) => { if (Array.isArray(d?.places) && d.places.length) setCatalog(d.places); })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    const id = deep.current;
+    if (!id || !catalog.some((s) => s.id === id)) return;
+    setSelectedId(id); setTab("explore"); setView("map");
+    deep.current = null;
+  }, [catalog]);
 
   const act = useCallback(async (fn: (s: Store) => Promise<void>, done?: string) => {
     try { await fn(store.current ?? getStore()); await refresh(); if (done) setToast(done); }
@@ -89,12 +105,11 @@ export default function Home() {
     navigator.geolocation.getCurrentPosition((p) => res([p.coords.longitude, p.coords.latitude]), () => res(null), { timeout: 8000, maximumAge: 15000 });
   });
   const startRoute = async (spotId: string, mode: Mode) => {
-    const s = SPOTS.find((x) => x.id === spotId)!;
+    const s = catalog.find((x) => x.id === spotId)!;
     const id = ++request.current;
     setRouting(true); setRouteError(null);
     try {
       let from = await locate();
-      // Far from the Eastside (or no permission): preview from Eastlake instead.
       const gps = !!from && metersBetween(from, SCHOOL_START) < 40000;
       if (!gps) from = SCHOOL_START;
       const route = await fetchRoute(mode, from!, [s.lng, s.lat], AbortSignal.timeout(10000));
@@ -108,27 +123,50 @@ export default function Home() {
   };
   const endRoute = () => { request.current++; setNav(null); };
   const guide = nav?.gps && me ? guidance(nav.route, me) : null;
-  useEffect(() => { // reroute when well off the line, at most every 20 s
+  useEffect(() => {
     if (!nav || !me || !guide || guide.off < 70 || Date.now() - lastReroute.current < 20000) return;
     lastReroute.current = Date.now();
-    const s = SPOTS.find((x) => x.id === nav.spotId)!, id = request.current;
+    const s = catalog.find((x) => x.id === nav.spotId)!, id = request.current;
+    if (!s) return;
     fetchRoute(nav.route.mode, me, [s.lng, s.lat]).then((route) => id === request.current && setNav((n) => n && { ...n, route })).catch(() => {});
   }, [me]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* Derived */
+  const liveSnap = useMemo(() => {
+    if (!snap) return null;
+    const live = { ...snap.live };
+    for (const s of catalog) if (!live[s.id]) live[s.id] = emptyLive();
+    return { ...snap, live };
+  }, [snap, catalog]);
+
   const visible = useMemo(() => {
-    if (!snap) return [];
-    const list = SPOTS.filter((s) => inCategory(s, category) && (!transit || onTransit(s, transit)) && (!dealsOnly || s.deal));
-    return rank(list, snap.live, school);
-  }, [snap, category, transit, dealsOnly, school]);
-  const counts = useMemo(() => Object.fromEntries(SPOTS.map((s) => [s.id, snap ? count(snap.live, s.id, school) : 0])), [snap, school]);
-  const friends = useMemo(() => (snap?.friends ?? []).filter((f) => school === "all" || f.school === school), [snap, school]);
-  const selected = SPOTS.find((s) => s.id === selectedId) ?? null;
+    if (!liveSnap) return [];
+    const q = search.trim().toLowerCase();
+    const list = catalog.filter((s) => inCategory(s, category) && (!transit || onTransit(s, transit)) &&
+      (!q || `${s.name} ${s.kind} ${s.where}`.toLowerCase().includes(q)));
+    return rank(list, liveSnap.live, school);
+  }, [liveSnap, catalog, category, transit, search, school]);
+  const counts = useMemo(() => Object.fromEntries(catalog.map((s) => [s.id, liveSnap ? count(liveSnap.live, s.id, school) : 0])), [liveSnap, catalog, school]);
+  const friends = useMemo(() => (liveSnap?.friends ?? []).filter((f) => school === "all" || f.school === school), [liveSnap, school]);
+  const selected = catalog.find((s) => s.id === selectedId) ?? null;
+  const mapSpots = useMemo(() => {
+    if (!selected || visible.some((s) => s.id === selected.id)) return visible;
+    return [...visible, selected];
+  }, [visible, selected]);
   const open = useCallback((id: string) => { setRouteError(null); setSelectedId(id); }, []);
   const close = useCallback(() => { request.current++; setRouting(false); setSelectedId(null); }, []);
-  const filtered = category !== "trending" || !!transit || dealsOnly;
-  const clear = () => { setCategory("trending"); setTransit(null); setDealsOnly(false); };
+  const filtered = category !== "trending" || !!transit || !!search.trim();
+  const clear = () => { setCategory("trending"); setTransit(null); setSearch(""); };
   const total = visible.reduce((n, s) => n + counts[s.id], 0);
+
+  const shareMove = async (spot: Spot) => {
+    const url = `${window.location.origin}/?spot=${encodeURIComponent(spot.id)}`;
+    const note = `Pull up at ${spot.name} — ${spot.kind}. ${spot.where}`;
+    try {
+      if (navigator.share) { await navigator.share({ title: "PullUp", text: note, url }); setToast("Move shared"); return; }
+    } catch (e) { if (e instanceof Error && e.name === "AbortError") return; }
+    try { await navigator.clipboard.writeText(`${note}\n${url}`); setToast("Invite copied"); }
+    catch { setToast("Couldn't copy — share the link from the address bar."); }
+  };
 
   const stepIndex = guide ? guide.index : nav?.step ?? 0;
   const navStep = nav?.route.steps[stepIndex];
@@ -146,14 +184,14 @@ export default function Home() {
           <button className="pill icon" onClick={flipTheme} aria-label={theme === "day" ? "Switch to Evening mode" : "Switch to Day mode"}>
             <Icon d={theme === "day" ? "M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z" : "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19"} />
           </button>
-          <button className="pill ghost" role="switch" aria-checked={ghost} disabled={!snap} onClick={() => act((s) => s.saveProfile({ ghost: !ghost }), ghost ? "Ghost Mode off" : "Ghost Mode on")}>
+          <button className="pill ghost" role="switch" aria-checked={ghost} disabled={!liveSnap} onClick={() => act((s) => s.saveProfile({ ghost: !ghost }), ghost ? "Ghost Mode off" : "Ghost Mode on")}>
             Ghost<span className="switch" aria-hidden="true"><i /></span>
           </button>
         </div>
       </header>
 
       <section className="mapwrap" aria-label="Map">
-        {snap && <PullUpMap3D theme={theme} spots={visible} counts={counts} selectedId={selectedId} friends={friends} squads={snap.squads}
+        {liveSnap && <PullUpMap3D theme={theme} spots={mapSpots} counts={counts} selectedId={selectedId} friends={friends} squads={liveSnap.squads}
           me={me ?? SCHOOL_START} ghost={ghost} route={nav?.route ?? null} navPoint={navPoint} onSelect={open} />}
         {nav && navStep && (
           <div className="navbanner" role="region" aria-label="Turn-by-turn navigation">
@@ -175,38 +213,41 @@ export default function Home() {
             )}
           </div>
         )}
-        {filtered && !nav && <button className="pill clear-map" onClick={clear}>{visible.length} of {SPOTS.length} spots. Clear filters</button>}
+        {filtered && !nav && <button className="pill clear-map" onClick={clear}>{visible.length} of {catalog.length} spots. Clear filters</button>}
       </section>
 
       <aside className="panel">
-        {!snap ? <p className="empty">Loading the Eastside…</p> : tab === "explore" ? (
+        {!liveSnap ? <p className="empty">Loading the Eastside…</p> : tab === "explore" ? (
           <div className="view">
             <h2 className="serif title"><span className="num">{total}</span> pulling up</h2>
-            <CategoryBar snap={snap} school={school} value={category} onChange={setCategory} />
-            <div className="scroller" role="group" aria-label="Transit and deals">
+            <form className="searchbar" onSubmit={(e) => e.preventDefault()}>
+              <Icon d="M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16Zm10-1-4.35-4.35" />
+              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search cafes, boba, parks…" aria-label="Search Eastside spots" />
+            </form>
+            <CategoryBar snap={liveSnap} school={school} spots={catalog} value={category} onChange={setCategory} />
+            <div className="scroller" role="group" aria-label="Transit">
               {TRANSIT_FILTERS.map((t) => <button key={t.id} className="chip transit" aria-pressed={transit === t.id} onClick={() => setTransit(transit === t.id ? null : t.id)}><Icon size={13} d="M6 17V6a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v11H6Zm0-6h12M8 20v-3M16 20v-3" />{t.label}</button>)}
-              <button className="chip" aria-pressed={dealsOnly} onClick={() => setDealsOnly(!dealsOnly)}>Live Deals</button>
             </div>
-            {visible.map((s) => { const v = velocity(snap.live, s.id, school); return (
-              <button key={s.id} className={`card venue ${s.deal ? "foil" : ""}`} onClick={() => open(s.id)}>
+            {visible.map((s) => { const v = velocity(liveSnap.live, s.id, school); return (
+              <button key={s.id} className="card venue" onClick={() => open(s.id)}>
                 <span className="venue-top"><strong className="serif">{s.name}</strong><span className="num count-tag">{counts[s.id]}</span></span>
-                <span className="meta">{s.kind}<span className="num">{s.range}</span><span><span className="num">{v > 0 ? `+${v}` : v}</span> this hour</span></span>
-                <span className="meta">{pulse(s, snap.live, school).energy}{s.deal && <span className="deal-text">{s.deal.title}</span>}{snap.going === s.id && <span className="you">You&apos;re pulling up</span>}</span>
+                <span className="meta">{s.kind}<span className="num">{s.range}</span><HoursBadge spot={s} /><span><span className="num">{v > 0 ? `+${v}` : v}</span> this hour</span></span>
+                <span className="meta">{pulse(s, liveSnap.live, school).energy}{liveSnap.going === s.id && <span className="you">You&apos;re pulling up</span>}</span>
                 <TransitBadges spot={s} walkable={walkableFromEastlake(s)} />
                 <Sparkline spot={s} />
               </button>
             ); })}
             {visible.length === 0 && <div className="empty"><p>No spots match these filters.</p><button className="secondary" onClick={clear}>Clear filters</button></div>}
-            <p className="fine">Places are real. {snap.mode === "demo" ? "Crowds, friends, deals and prices are sample data." : "Deals and prices are unconfirmed samples."}</p>
+            <p className="fine">Places come from OpenStreetMap plus our curated list. {liveSnap.mode === "demo" ? "Crowds, friends and prices are sample data." : "Prices are unconfirmed samples."}</p>
           </div>
         ) : tab === "foryou" ? (
-          <ForYouView snap={snap} school={school} category={category} onCategory={setCategory} onOpen={open} />
+          <ForYouView snap={liveSnap} school={school} category={category} spots={catalog} onCategory={setCategory} onOpen={open} />
         ) : (
-          <LeaderboardView snap={snap} school={school} onOpen={open} act={act} />
+          <LeaderboardView snap={liveSnap} school={school} spots={catalog} onOpen={open} act={act} />
         )}
       </aside>
 
-      {snap && !nav && <LivePill snap={snap} offline={offline} onRefresh={refresh} />}
+      {liveSnap && !nav && <LivePill snap={liveSnap} offline={offline} onRefresh={refresh} />}
 
       {tab === "explore" && !nav && (
         <div className="viewtoggle" role="group" aria-label="View">
@@ -222,8 +263,9 @@ export default function Home() {
         ] as const).map(([id, label, d]) => <button key={id} aria-current={tab === id ? "page" : undefined} onClick={() => { setTab(id); close(); }}><Icon d={d} size={19} />{label}</button>)}
       </nav>
 
-      {selected && snap && <SpotDrawer key={selected.id} spot={selected} snap={snap} school={school} routing={routing} routeError={routeError}
-        onClose={close} onRoute={(m) => startRoute(selected.id, m)} act={act} />}
+      {selected && liveSnap && <SpotDrawer key={selected.id} spot={selected} snap={liveSnap} school={school} routing={routing} routeError={routeError}
+        onClose={close} onRoute={(m) => startRoute(selected.id, m)} act={act} onShare={() => shareMove(selected)} />}
+      {liveSnap && needsOnboarding(liveSnap.profile.username) && <Onboarding school={liveSnap.profile.school} act={act} />}
       {toast && <p className="toast" role="status">{toast}</p>}
     </main>
   );

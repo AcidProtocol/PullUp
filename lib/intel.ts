@@ -11,7 +11,7 @@ export type SpotLive = {
   reports: { wait: Partial<Record<Wait, number>>; noise: Partial<Record<Noise, number>>; lingerYes: number; total: number };
 };
 export type LiveMap = Record<string, SpotLive>;
-export type Weather = { tempF: number; raining: boolean } | null;
+export type Weather = { tempF: number; raining: boolean; code?: number; sky?: string } | null;
 
 export const emptyLive = (): SpotLive => ({ now: {}, hourAgo: {}, reports: { wait: {}, noise: {}, lingerYes: 0, total: 0 } });
 
@@ -26,8 +26,8 @@ export function rank(spots: Spot[], live: LiveMap, f: SchoolFilter) {
 export const inCategory = (s: Spot, c: CategoryId) => c === "trending" || s.categories.includes(c);
 
 /** Categories ordered by combined last-hour jump; "Trending Now" stays first. */
-export function rankCategories(live: LiveMap, f: SchoolFilter) {
-  const jump = (c: CategoryId) => SPOTS.filter((s) => inCategory(s, c)).reduce((n, s) => n + velocity(live, s.id, f), 0);
+export function rankCategories(live: LiveMap, f: SchoolFilter, spots: Spot[] = SPOTS) {
+  const jump = (c: CategoryId) => spots.filter((s) => inCategory(s, c)).reduce((n, s) => n + velocity(live, s.id, f), 0);
   const [head, ...rest] = CATEGORIES;
   return [head, ...rest.sort((a, b) => jump(b.id) - jump(a.id))].map((c) => ({ ...c, jump: jump(c.id) }));
 }
@@ -55,34 +55,55 @@ export function localTime(d = new Date()) {
 }
 
 function moment(day: string, hour: number) {
-  if (day === "Fri" && hour >= 18) return { title: "Move of the Night", why: "Friday night, game crowds are out", boost: ["postgame", "latenight"] as CategoryId[] };
-  if (day === "Wed" && hour >= 12 && hour < 17) return { title: "Early Release Move", why: "Wednesday afternoon is open", boost: ["boba", "study"] as CategoryId[] };
+  if ((day === "Fri" || day === "Sat") && hour >= 18) return { title: "Move of the Night", why: day === "Sat" ? "Saturday night, the Eastside is out" : "Friday night, game crowds are out", boost: ["postgame", "latenight"] as CategoryId[] };
+  if (day === "Wed" && hour >= 12 && hour < 17) return { title: "Early Release Move", why: "Wednesday early release — afternoon is open", boost: ["boba", "study"] as CategoryId[] };
   if (hour >= 20 || hour < 4) return { title: "Late Move", why: "It's late", boost: ["latenight"] as CategoryId[] };
-  if (hour >= 14 && hour < 18) return { title: "After-School Move", why: "School's out", boost: ["boba", "under12"] as CategoryId[] };
+  if (["Mon", "Tue", "Thu", "Fri"].includes(day) && hour >= 14 && hour < 18) return { title: "After-School Move", why: "Weekday after-school window", boost: ["boba", "under12"] as CategoryId[] };
+  if ((day === "Sat" || day === "Sun") && hour >= 12 && hour < 18) return { title: "Weekend Afternoon Move", why: "Weekend afternoon on the Eastside", boost: ["boba", "outdoor", "under12"] as CategoryId[] };
   return { title: "Smartest Move Now", why: hour < 14 ? "Daytime" : "Evening", boost: ["under12"] as CategoryId[] };
 }
 
-export function planMove(live: LiveMap, f: SchoolFilter, weather: Weather, at = new Date()) {
+export function scoreSpot(s: Spot, live: LiveMap, f: SchoolFilter, weather: Weather, at = new Date()) {
   const { day, hour } = localTime(at);
   const m = moment(day, hour);
+  const v = velocity(live, s.id, f);
   const wet = !!weather && (weather.raining || weather.tempF < 45);
-  const score = (s: Spot) => count(live, s.id, f) + velocity(live, s.id, f) * 3 +
+  const cold = !!weather && weather.tempF < 50;
+  const clear = !!weather && !weather.raining && (weather.code ?? 0) <= 2 && weather.tempF >= 58;
+  return count(live, s.id, f) + v * (v >= 5 ? 5 : 3) +
     (s.categories.some((c) => m.boost.includes(c)) ? 12 : 0) +
-    (wet && s.categories.includes("outdoor") ? -40 : 0) + (walkableFromEastlake(s) ? 3 : 0);
-  const spot = [...SPOTS].sort((a, b) => score(b) - score(a))[0];
+    (wet && s.categories.includes("outdoor") ? -40 : 0) +
+    (wet && (s.categories.includes("study") || s.categories.includes("boba") || s.kind === "Mall") ? 10 : 0) +
+    (cold && s.categories.includes("study") ? 6 : 0) +
+    (clear && s.categories.includes("outdoor") ? 14 : 0) +
+    (walkableFromEastlake(s) ? 3 : 0);
+}
+
+export function rankSmart(spots: Spot[], live: LiveMap, f: SchoolFilter, weather: Weather, at = new Date()) {
+  return [...spots].sort((a, b) => scoreSpot(b, live, f, weather, at) - scoreSpot(a, live, f, weather, at) || a.name.localeCompare(b.name));
+}
+
+export function planMove(live: LiveMap, f: SchoolFilter, weather: Weather, spots: Spot[] = SPOTS, at = new Date()) {
+  const { day, hour } = localTime(at);
+  const m = moment(day, hour);
+  const list = spots.length ? spots : SPOTS;
+  const spot = rankSmart(list, live, f, weather, at)[0] ?? list[0];
   const n = count(live, spot.id, f), v = velocity(live, spot.id, f);
   const t = spot.transit[0];
   const ride = walkableFromEastlake(spot) ? "Walkable from Eastlake." : t ? `Route ${t.route} stops about ${t.walkMin} min walk away.` : "You'll need a ride.";
   const lastBus = !walkableFromEastlake(spot) && (hour >= 21 || hour < 4) ? "It's late: confirm your last bus home before leaving." : null;
-  const sky = weather ? `${Math.round(weather.tempF)}°F${weather.raining ? " and raining" : ""}` : "weather unavailable";
+  const sky = weather ? `${Math.round(weather.tempF)}°F${weather.sky ? `, ${weather.sky}` : weather.raining ? " and raining" : ""}` : "weather unavailable";
   return {
-    title: m.title, spotId: spot.id,
-    headline: `${n} ${schoolName(f)} students at ${spot.name}${v > 0 ? `, up ${v} this hour` : ""}.`,
+    title: m.title, spotId: spot.id, weather,
+    headline: n > 0
+      ? `${n} ${schoolName(f)} students at ${spot.name}${v > 0 ? `, up ${v} this hour` : ""}.`
+      : `Top pick right now: ${spot.name}.`,
     reasons: [`${m.why}, ${sky}.`, ride, pulse(spot, live, f).summary], lastBus,
+    feed: rankSmart(list, live, f, weather, at).map((s) => s.id),
   };
 }
 
-export function ask(question: string, live: LiveMap, f: SchoolFilter) {
+export function ask(question: string, live: LiveMap, f: SchoolFilter, spots: Spot[] = SPOTS) {
   const q = question.toLowerCase().slice(0, 200);
   const budget = Number(q.match(/(?:under|below|less than|<)\s*\$?\s*(\d+)/)?.[1] ?? (/\b(free|broke|cheap)\b/.test(q) ? (/free/.test(q) ? 0 : 8) : NaN));
   const wants: CategoryId[] = [];
@@ -93,7 +114,8 @@ export function ask(question: string, live: LiveMap, f: SchoolFilter) {
   if (/outside|outdoor|view|lake|park|sunset/.test(q)) wants.push("outdoor");
   const noCar = /walk|bus|no car|no-car|transit/.test(q);
   const quiet = /quiet|chill|stud|homework/.test(q);
-  let pool = SPOTS.filter((s) => (Number.isNaN(budget) || s.from <= budget) && (!wants.length || wants.some((w) => s.categories.includes(w))));
+  const catalog = spots.length ? spots : SPOTS;
+  let pool = catalog.filter((s) => (Number.isNaN(budget) || s.from <= budget) && (!wants.length || wants.some((w) => s.categories.includes(w))));
   if (noCar) pool = pool.filter((s) => walkableFromEastlake(s) || s.transit.length);
   const score = (s: Spot) => wants.filter((w) => s.categories.includes(w)).length * 20 +
     (quiet ? (live[s.id]?.reports.noise.quiet ?? 0) * 4 - (live[s.id]?.reports.noise.loud ?? 0) * 4 : count(live, s.id, f)) +

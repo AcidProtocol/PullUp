@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { CENTER, SPOTS, type Spot } from "@/lib/spots";
+import { CENTER, type Spot } from "@/lib/spots";
 import type { Friend, Squad } from "@/lib/supabase";
 import type { LngLat, Route } from "@/lib/route";
 
@@ -111,7 +111,7 @@ export default function PullUpMap3D({ theme, spots, counts, selectedId, friends,
     for (const s of spots) {
       const n = counts[s.id] ?? 0;
       const squad = squads.some((q) => q.spotId === s.id);
-      add(el(`pin${s.deal ? " pin-deal" : ""}${s.id === selectedId ? " pin-on" : ""}${squad ? " pin-squad" : ""}`,
+      add(el(`pin${s.id === selectedId ? " pin-on" : ""}${squad ? " pin-squad" : ""}`,
         [["b", String(n)], ["em", s.name]], `${s.name}, ${n} pulling up`, () => select.current(s.id)), lngLat(s));
     }
     friends.forEach((f, i) => {
@@ -150,10 +150,10 @@ export default function PullUpMap3D({ theme, spots, counts, selectedId, friends,
   }, [map, navPoint]);
 
   useEffect(() => {
-    const s = SPOTS.find((x) => x.id === selectedId);
+    const s = spots.find((x) => x.id === selectedId);
     if (!map || !s || route) return;
     const wide = window.matchMedia("(min-width: 900px)").matches;
-    map.easeTo({ center: lngLat(s), zoom: Math.max(map.getZoom(), 14.8), offset: wide ? [-180, 0] : [0, -map.getContainer().clientHeight * 0.27], duration: 700 });
+    map.easeTo({ center: lngLat(s), zoom: Math.max(map.getZoom(), 15.2), offset: wide ? [-180, 0] : [0, -map.getContainer().clientHeight * 0.27], duration: 700 });
   }, [map, selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggleTilt = () => {

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Icon, Sparkline, TransitBadges } from "./ui";
+import { HoursBadge, Icon, Sparkline, TransitBadges } from "./ui";
 import { count, localTime, pulse, velocity, type LiveMap, type Noise, type Wait } from "@/lib/intel";
 import { schoolName, transitLink, walkableFromEastlake, type SchoolFilter, type Spot } from "@/lib/spots";
 import type { Snapshot, Store } from "@/lib/supabase";
@@ -9,9 +9,10 @@ import type { Mode } from "@/lib/route";
 type Props = {
   spot: Spot; snap: Snapshot; school: SchoolFilter; routing: boolean; routeError: string | null;
   onClose: () => void; onRoute: (mode: Mode) => void; act: (fn: (s: Store) => Promise<void>, done?: string) => void;
+  onShare: () => void;
 };
 
-export default function SpotDrawer({ spot, snap, school, routing, routeError, onClose, onRoute, act }: Props) {
+export default function SpotDrawer({ spot, snap, school, routing, routeError, onClose, onRoute, act, onShare }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const start = useRef<number | null>(null);
   const [drag, setDrag] = useState(0);
@@ -43,7 +44,7 @@ export default function SpotDrawer({ spot, snap, school, routing, routeError, on
       <div className="grab" onPointerDown={(e) => { start.current = e.clientY; e.currentTarget.setPointerCapture(e.pointerId); }}
         onPointerMove={(e) => start.current !== null && setDrag(Math.max(0, e.clientY - start.current))} onPointerUp={end} onPointerCancel={end}><i /></div>
       <div className="drawer-head">
-        <div><h3 className="serif">{spot.name}</h3><p className="meta">{spot.kind}<span className="num">{spot.range}</span></p></div>
+        <div><h3 className="serif">{spot.name}</h3><p className="meta">{spot.kind}<span className="num">{spot.range}</span><HoursBadge spot={spot} /></p></div>
         <button className="round" onClick={onClose} aria-label="Close"><Icon d="M6 6l12 12M18 6 6 18" /></button>
       </div>
 
@@ -59,10 +60,6 @@ export default function SpotDrawer({ spot, snap, school, routing, routeError, on
         <p>{p.summary} {p.linger}.</p>
         <p className="fine">{p.basis}{snap.mode === "demo" ? " (sample)" : ""}</p>
       </section>
-
-      {spot.deal && (
-        <section className="card deal"><p className="deal-top">Live Deal<small>Sample, unconfirmed</small></p><strong>{spot.deal.title}</strong><p className="fine">{spot.deal.detail}</p></section>
-      )}
 
       <section>
         <h4>Getting there</h4>
@@ -106,9 +103,12 @@ export default function SpotDrawer({ spot, snap, school, routing, routeError, on
       <p className="fine">{spot.where}</p>
 
       <div className="cta">
-        <button className={`primary ${going ? "going" : ""}`} aria-pressed={going} onClick={() => act((s) => s.checkIn(going ? null : spot.id))}>
-          {going ? "You're pulling up. Tap to cancel" : "Pull Up Here"}
-        </button>
+        <div className="cta-row">
+          <button className={`primary ${going ? "going" : ""}`} aria-pressed={going} onClick={() => act((s) => s.checkIn(going ? null : spot.id))}>
+            {going ? "You're pulling up. Tap to cancel" : "Pull Up"}
+          </button>
+          <button className="secondary share" type="button" onClick={onShare}>Share Move</button>
+        </div>
         <p className="fine">{snap.profile.ghost ? "Ghost Mode: you're counted, but friends don't see you." : "Friends can see you here for 2 hours."}</p>
       </div>
     </div>
