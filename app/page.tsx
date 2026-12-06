@@ -7,19 +7,40 @@ import ForYouView from "@/components/ForYouView";
 import LeaderboardView from "@/components/LeaderboardView";
 import Onboarding, { needsOnboarding } from "@/components/Onboarding";
 import SpotDrawer from "@/components/SpotDrawer";
+import ThemeStudio from "@/components/ThemeStudio";
 import { HoursBadge, Icon, LunchBadge, Sparkline, TransitBadges, TurfPill } from "@/components/ui";
-import type { Theme } from "@/components/PullUpMap3D";
 import { count, emptyLive, inCategory, pulse, rank, topWait, velocity, type VibeReactionId } from "@/lib/intel";
 import { fuzzyScore } from "@/lib/places";
 import { clock, feet, fetchRoute, guidance, metersBetween, type LngLat, type Mode, type Route } from "@/lib/route";
 import {
-  EASTLAKE_HS, SCHOOLS, SPOTS, TRANSIT_FILTERS,
-  lunchDash, onTransit, schoolName, typicalBusyLabel, walkableFromEastlake,
-  type CategoryId, type District, type SchoolFilter, type Spot, type TransitId,
+  EASTLAKE_HS,
+  SCHOOLS,
+  SPOTS,
+  TRANSIT_FILTERS,
+  lunchDash,
+  onTransit,
+  schoolName,
+  typicalBusyLabel,
+  walkableFromEastlake,
+  type CategoryId,
+  type District,
+  type SchoolFilter,
+  type Spot,
+  type TransitId,
 } from "@/lib/spots";
 import { demo, getStore, spotOwner, type Snapshot, type Store } from "@/lib/supabase";
+import {
+  applyThemeTokens,
+  loadSavedTheme,
+  resolveThemeTokens,
+  saveThemeConfig,
+  type SavedThemeConfig,
+} from "@/lib/theme";
 
-const PullUpMap3D = dynamic(() => import("@/components/PullUpMap3D"), { ssr: false, loading: () => <div className="map map-loading">Loading map…</div> });
+const PullUpMap3D = dynamic(() => import("@/components/PullUpMap3D"), {
+  ssr: false,
+  loading: () => <div className="map map-loading">Loading map…</div>,
+});
 
 type Tab = "explore" | "foryou" | "leaderboard";
 const SCHOOL_START: LngLat = [EASTLAKE_HS[1], EASTLAKE_HS[0]];
@@ -32,7 +53,8 @@ export default function Home() {
   const [remoteHits, setRemoteHits] = useState<Spot[]>([]);
   const [offline, setOffline] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [theme, setTheme] = useState<Theme>("day");
+  const [themeConfig, setThemeConfig] = useState<SavedThemeConfig>({ kind: "preset", presetId: "evergreen" });
+  const [themeStudioOpen, setThemeStudioOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("explore");
   const [view, setView] = useState<"map" | "list">("map");
   const [school, setSchool] = useState<SchoolFilter>("all");
@@ -56,10 +78,18 @@ export default function Home() {
   /* Data: first load, 60 s heartbeat, realtime, manual refresh */
   const refresh = useCallback(async () => {
     const s = (store.current ??= getStore());
-    try { setSnap(await s.snapshot()); setOffline(null); }
-    catch (e) {
+    try {
+      setSnap(await s.snapshot());
+      setOffline(null);
+    } catch (e) {
       setOffline(e instanceof Error ? e.message : "Can't reach the server");
-      if (s.mode === "live") setSnap((prev) => { if (prev) return prev; store.current = demo; demo.snapshot().then(setSnap); return prev; });
+      if (s.mode === "live")
+        setSnap((prev) => {
+          if (prev) return prev;
+          store.current = demo;
+          demo.snapshot().then(setSnap);
+          return prev;
+        });
     }
   }, []);
   useEffect(() => {
@@ -68,26 +98,37 @@ export default function Home() {
     const off = getStore().subscribe(refresh);
     const wake = () => document.visibilityState === "visible" && refresh();
     document.addEventListener("visibilitychange", wake);
-    return () => { clearInterval(beat); off(); document.removeEventListener("visibilitychange", wake); };
+    return () => {
+      clearInterval(beat);
+      off();
+      document.removeEventListener("visibilitychange", wake);
+    };
   }, [refresh]);
 
   useEffect(() => {
     deep.current = new URLSearchParams(window.location.search).get("spot");
     fetch("/api/places", { signal: AbortSignal.timeout(20000) })
-      .then((r) => r.ok ? r.json() : null)
-      .then((d) => { if (Array.isArray(d?.places) && d.places.length) setCatalog(d.places); })
-      .catch(() => {});
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (Array.isArray(d?.places) && d.places.length) setCatalog(d.places);
+      })
+      .catch(() => { });
   }, []);
   useEffect(() => {
     const id = deep.current;
     if (!id || !catalog.some((s) => s.id === id)) return;
-    setSelectedId(id); setTab("explore"); setView("map");
+    setSelectedId(id);
+    setTab("explore");
+    setView("map");
     deep.current = null;
   }, [catalog]);
 
   useEffect(() => {
     const q = search.trim();
-    if (q.length < 3) { setRemoteHits([]); return; }
+    if (q.length < 3) {
+      setRemoteHits([]);
+      return;
+    }
     const ac = new AbortController();
     const t = setTimeout(() => {
       fetch(`/api/places?q=${encodeURIComponent(q)}`, { signal: ac.signal })
@@ -95,46 +136,80 @@ export default function Home() {
         .then((d) => {
           if (Array.isArray(d?.places)) setRemoteHits(d.places);
         })
-        .catch(() => {});
+        .catch(() => { });
     }, 220);
-    return () => { clearTimeout(t); ac.abort(); };
+    return () => {
+      clearTimeout(t);
+      ac.abort();
+    };
   }, [search]);
 
-  const act = useCallback(async (fn: (s: Store) => Promise<void>, done?: string): Promise<boolean> => {
-    try { await fn(store.current ?? getStore()); await refresh(); if (done) setToast(done); return true; }
-    catch (e) { setToast(e instanceof Error ? e.message : "That didn't save. Try again."); return false; }
-  }, [refresh]);
-  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }, [toast]);
+  const act = useCallback(
+    async (fn: (s: Store) => Promise<void>, done?: string): Promise<boolean> => {
+      try {
+        await fn(store.current ?? getStore());
+        await refresh();
+        if (done) setToast(done);
+        return true;
+      } catch (e) {
+        setToast(e instanceof Error ? e.message : "That didn't save. Try again.");
+        return false;
+      }
+    },
+    [refresh]
+  );
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(t);
+  }, [toast]);
 
-  /* Theme */
-  useEffect(() => { setTheme(document.documentElement.dataset.theme === "evening" ? "evening" : "day"); }, []);
-  const flipTheme = () => {
-    const next: Theme = theme === "day" ? "evening" : "day";
-    setTheme(next);
-    document.documentElement.dataset.theme = next;
-    document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute("content", next === "day" ? "#FAF9F6" : "#0C241B"));
-    try { localStorage.setItem("pullup.theme", next); } catch {}
-  };
+  /* Theme & Studio */
+  useEffect(() => {
+    const loaded = loadSavedTheme();
+    setThemeConfig(loaded);
+    applyThemeTokens(loaded);
+  }, []);
+
+  const updateTheme = useCallback((next: SavedThemeConfig) => {
+    setThemeConfig(next);
+    applyThemeTokens(next);
+    saveThemeConfig(next);
+  }, []);
+
+  const themeTokens = useMemo(() => resolveThemeTokens(themeConfig), [themeConfig]);
 
   /* Location: only while Ghost Mode is off, or while following a GPS route the user started */
   const ghost = snap?.profile.ghost ?? true;
   const watching = (!!snap && !ghost) || !!nav?.gps;
   useEffect(() => {
     if (!watching || !navigator.geolocation) return;
-    const id = navigator.geolocation.watchPosition((p) => setMe([p.coords.longitude, p.coords.latitude]), () => {}, { enableHighAccuracy: true, maximumAge: 5000 });
+    const id = navigator.geolocation.watchPosition(
+      (p) => setMe([p.coords.longitude, p.coords.latitude]),
+      () => { },
+      { enableHighAccuracy: true, maximumAge: 5000 }
+    );
     return () => navigator.geolocation.clearWatch(id);
   }, [watching]);
-  useEffect(() => { if (!watching) setMe(null); }, [watching]);
+  useEffect(() => {
+    if (!watching) setMe(null);
+  }, [watching]);
 
   /* Navigation */
-  const locate = () => new Promise<LngLat | null>((res) => {
-    if (!navigator.geolocation) return res(null);
-    navigator.geolocation.getCurrentPosition((p) => res([p.coords.longitude, p.coords.latitude]), () => res(null), { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 });
-  });
+  const locate = () =>
+    new Promise<LngLat | null>((res) => {
+      if (!navigator.geolocation) return res(null);
+      navigator.geolocation.getCurrentPosition(
+        (p) => res([p.coords.longitude, p.coords.latitude]),
+        () => res(null),
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
+      );
+    });
   const startRoute = async (spotId: string, mode: Mode) => {
     const s = allSpots.find((x) => x.id === spotId)!;
     const id = ++request.current;
-    setRouting(true); setRouteError(null);
+    setRouting(true);
+    setRouteError(null);
     try {
       let from = await locate();
       const gps = !!from && metersBetween(from, SCHOOL_START) < 40000;
@@ -143,19 +218,34 @@ export default function Home() {
       if (id !== request.current) return;
       if (gps) setMe(from);
       setNav({ route, spotId, gps, step: Math.min(1, route.steps.length - 1) });
-      setSelectedId(null); setTab("explore"); setView("map");
+      setSelectedId(null);
+      setTab("explore");
+      setView("map");
     } catch (e) {
-      if (id === request.current) setRouteError(e instanceof Error && e.name === "Error" ? e.message : "Couldn't get a route. Check your connection and try again.");
-    } finally { if (id === request.current) setRouting(false); }
+      if (id === request.current)
+        setRouteError(
+          e instanceof Error && e.name === "Error"
+            ? e.message
+            : "Couldn't get a route. Check your connection and try again."
+        );
+    } finally {
+      if (id === request.current) setRouting(false);
+    }
   };
-  const endRoute = () => { request.current++; setNav(null); };
+  const endRoute = () => {
+    request.current++;
+    setNav(null);
+  };
   const guide = nav?.gps && me ? guidance(nav.route, me) : null;
   useEffect(() => {
     if (!nav || !me || !guide || guide.off < 70 || Date.now() - lastReroute.current < 20000) return;
     lastReroute.current = Date.now();
-    const s = allSpots.find((x) => x.id === nav.spotId)!, id = request.current;
+    const s = allSpots.find((x) => x.id === nav.spotId)!,
+      id = request.current;
     if (!s) return;
-    fetchRoute(nav.route.mode, me, [s.lng, s.lat]).then((route) => id === request.current && setNav((n) => n && { ...n, route })).catch(() => {});
+    fetchRoute(nav.route.mode, me, [s.lng, s.lat])
+      .then((route) => id === request.current && setNav((n) => n && { ...n, route }))
+      .catch(() => { });
   }, [me]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const allSpots = useMemo(() => {
@@ -176,36 +266,62 @@ export default function Home() {
   const visible = useMemo(() => {
     if (!liveSnap) return [];
     const q = search.trim();
-    const list = allSpots.filter((s) =>
-      (q.length >= 3 || inCategory(s, category)) &&
-      (!transit || onTransit(s, transit)) &&
-      (!lunchOnly || lunchDash(s, activeSchool, topWait(liveSnap.live, s.id)).tier !== "after") &&
-      (!q || fuzzyScore(s, q) > 0),
+    const list = allSpots.filter(
+      (s) =>
+        (q.length >= 3 || inCategory(s, category)) &&
+        (!transit || onTransit(s, transit)) &&
+        (!lunchOnly || lunchDash(s, activeSchool, topWait(liveSnap.live, s.id)).tier !== "after") &&
+        (!q || fuzzyScore(s, q) > 0)
     );
     if (q) {
-      return [...list].sort((a, b) => fuzzyScore(b, q) - fuzzyScore(a, q) || count(liveSnap.live, b.id, school) - count(liveSnap.live, a.id, school));
+      return [...list].sort(
+        (a, b) => fuzzyScore(b, q) - fuzzyScore(a, q) || count(liveSnap.live, b.id, school) - count(liveSnap.live, a.id, school)
+      );
     }
     return rank(list, liveSnap.live, school);
   }, [liveSnap, allSpots, category, transit, lunchOnly, activeSchool, search, school]);
 
-  const counts = useMemo(() => Object.fromEntries(allSpots.map((s) => [s.id, liveSnap ? count(liveSnap.live, s.id, school) : 0])), [liveSnap, allSpots, school]);
-  const owners = useMemo(() => Object.fromEntries(allSpots.map((s) => [s.id, liveSnap ? spotOwner(liveSnap.turf, s.id) : null])), [liveSnap, allSpots]);
-  const friends = useMemo(() => (liveSnap?.friends ?? []).filter((f) => school === "all" || f.school === school), [liveSnap, school]);
+  const counts = useMemo(
+    () => Object.fromEntries(allSpots.map((s) => [s.id, liveSnap ? count(liveSnap.live, s.id, school) : 0])),
+    [liveSnap, allSpots, school]
+  );
+  const owners = useMemo(
+    () => Object.fromEntries(allSpots.map((s) => [s.id, liveSnap ? spotOwner(liveSnap.turf, s.id) : null])),
+    [liveSnap, allSpots]
+  );
+  const friends = useMemo(
+    () => (liveSnap?.friends ?? []).filter((f) => school === "all" || f.school === school),
+    [liveSnap, school]
+  );
   const selected = allSpots.find((s) => s.id === selectedId) ?? null;
   const mapSpots = useMemo(() => {
     if (!selected || visible.some((s) => s.id === selected.id)) return visible;
     return [...visible, selected];
   }, [visible, selected]);
 
-  const open = useCallback((id: string) => {
-    setRouteError(null);
+  const open = useCallback(
+    (id: string) => {
+      setRouteError(null);
+      setVerifyFeedback(null);
+      setSelectedId(id);
+      if (search.trim()) setView("map");
+    },
+    [search]
+  );
+  const close = useCallback(() => {
+    request.current++;
+    setRouting(false);
+    setVerifying(false);
     setVerifyFeedback(null);
-    setSelectedId(id);
-    if (search.trim()) setView("map");
-  }, [search]);
-  const close = useCallback(() => { request.current++; setRouting(false); setVerifying(false); setVerifyFeedback(null); setSelectedId(null); }, []);
+    setSelectedId(null);
+  }, []);
   const filtered = category !== "trending" || !!transit || lunchOnly || !!search.trim();
-  const clear = () => { setCategory("trending"); setTransit(null); setLunchOnly(false); setSearch(""); };
+  const clear = () => {
+    setCategory("trending");
+    setTransit(null);
+    setLunchOnly(false);
+    setSearch("");
+  };
   const total = visible.reduce((n, s) => n + counts[s.id], 0);
 
   const requireProfile = (reason: string) => {
@@ -262,10 +378,20 @@ export default function Home() {
     const url = `${window.location.origin}/?spot=${encodeURIComponent(spot.id)}`;
     const note = `Pull up at ${spot.name} — ${spot.kind}. ${spot.where}`;
     try {
-      if (navigator.share) { await navigator.share({ title: "PullUp", text: note, url }); setToast("Move shared"); return; }
-    } catch (e) { if (e instanceof Error && e.name === "AbortError") return; }
-    try { await navigator.clipboard.writeText(`${note}\n${url}`); setToast("Invite copied"); }
-    catch { setToast("Couldn't copy — share the link from the address bar."); }
+      if (navigator.share) {
+        await navigator.share({ title: "PullUp", text: note, url });
+        setToast("Move shared");
+        return;
+      }
+    } catch (e) {
+      if (e instanceof Error && e.name === "AbortError") return;
+    }
+    try {
+      await navigator.clipboard.writeText(`${note}\n${url}`);
+      setToast("Invite copied");
+    } catch {
+      setToast("Couldn't copy — share the link from the address bar.");
+    }
   };
 
   const stepIndex = guide ? guide.index : nav?.step ?? 0;
@@ -276,59 +402,134 @@ export default function Home() {
   return (
     <main className="app" data-view={view} data-tab={tab} data-nav={!!nav}>
       <header className="header">
-        <h1 className="wordmark serif">PullUp<span>.</span></h1>
+        <h1 className="wordmark serif">
+          PullUp<span>.</span>
+        </h1>
         <div className="header-actions">
-          <select className="pill" value={school} onChange={(e) => setSchool(e.target.value as SchoolFilter)} aria-label="School filter">
+          <select
+            className="pill"
+            value={school}
+            onChange={(e) => setSchool(e.target.value as SchoolFilter)}
+            aria-label="School filter"
+          >
             <option value="all">All Eastside</option>
             {DISTRICTS.map((d) => (
               <optgroup key={d} label={d}>
-                {SCHOOLS.filter((s) => s.district === d).map((s) => <option key={s.id} value={s.id}>{s.short}</option>)}
+                {SCHOOLS.filter((s) => s.district === d).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.short}
+                  </option>
+                ))}
               </optgroup>
             ))}
           </select>
-          <button className="pill icon" onClick={flipTheme} aria-label={theme === "day" ? "Switch to Evening mode" : "Switch to Day mode"}>
-            <Icon d={theme === "day" ? "M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z" : "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19"} />
+          <button
+            className="pill icon"
+            onClick={() => setThemeStudioOpen(true)}
+            aria-label="Open Theme & Customization Studio"
+            title="Theme Studio"
+          >
+            <Icon d="M12 3a9 9 0 0 0 0 18c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8Zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z" />
           </button>
-          <button className="pill ghost" role="switch" aria-checked={ghost} disabled={!liveSnap} onClick={() => act((s) => s.saveProfile({ ghost: !ghost }), ghost ? "Ghost Mode off" : "Ghost Mode on")}>
-            Ghost<span className="switch" aria-hidden="true"><i /></span>
+          <button
+            className="pill ghost"
+            role="switch"
+            aria-checked={ghost}
+            disabled={!liveSnap}
+            onClick={() => act((s) => s.saveProfile({ ghost: !ghost }), ghost ? "Ghost Mode off" : "Ghost Mode on")}
+          >
+            Ghost
+            <span className="switch" aria-hidden="true">
+              <i />
+            </span>
           </button>
         </div>
       </header>
 
       <section className="mapwrap" aria-label="Map">
-        {liveSnap && <PullUpMap3D theme={theme} spots={mapSpots} counts={counts} owners={owners} selectedId={selectedId} friends={friends} squads={liveSnap.squads}
-          me={me ?? SCHOOL_START} ghost={ghost} route={nav?.route ?? null} navPoint={navPoint} onSelect={open} />}
+        {liveSnap && (
+          <PullUpMap3D
+            tokens={themeTokens}
+            spots={mapSpots}
+            counts={counts}
+            owners={owners}
+            selectedId={selectedId}
+            friends={friends}
+            squads={liveSnap.squads}
+            me={me ?? SCHOOL_START}
+            ghost={ghost}
+            route={nav?.route ?? null}
+            navPoint={navPoint}
+            onSelect={open}
+          />
+        )}
         {nav && navStep && (
           <div className="navbanner" role="region" aria-label="Turn-by-turn navigation">
             <div className="nav-main">
-              <b className="num">{guide?.arrived ? "Here" : feet(guide ? guide.toNext : nav.route.steps[Math.max(0, stepIndex - 1)].meters)}</b>
+              <b className="num">
+                {guide?.arrived
+                  ? "Here"
+                  : feet(guide ? guide.toNext : nav.route.steps[Math.max(0, stepIndex - 1)].meters)}
+              </b>
               <p aria-live="polite">{guide?.arrived ? "You've arrived" : navStep.text}</p>
             </div>
             <div className="nav-foot">
-              <span>ETA <span className="num">{clock(guide ? guide.seconds : nav.route.seconds)}</span></span>
+              <span>
+                ETA <span className="num">{clock(guide ? guide.seconds : nav.route.seconds)}</span>
+              </span>
               <span className="num">{Math.max(1, Math.round((guide ? guide.seconds : nav.route.seconds) / 60))} min</span>
               <span className="num">{feet(guide ? guide.remaining : nav.route.meters)}</span>
               <button onClick={endRoute}>End Route</button>
             </div>
             {!nav.gps && (
-              <div className="nav-preview"><span>Preview from Eastlake HS (no nearby location)</span>
-                <button aria-label="Previous step" disabled={nav.step <= 1} onClick={() => setNav({ ...nav, step: nav.step - 1 })}>‹</button>
-                <button aria-label="Next step" disabled={nav.step >= nav.route.steps.length - 1} onClick={() => setNav({ ...nav, step: nav.step + 1 })}>›</button>
+              <div className="nav-preview">
+                <span>Preview from Eastlake HS (no nearby location)</span>
+                <button
+                  aria-label="Previous step"
+                  disabled={nav.step <= 1}
+                  onClick={() => setNav({ ...nav, step: nav.step - 1 })}
+                >
+                  ‹
+                </button>
+                <button
+                  aria-label="Next step"
+                  disabled={nav.step >= nav.route.steps.length - 1}
+                  onClick={() => setNav({ ...nav, step: nav.step + 1 })}
+                >
+                  ›
+                </button>
               </div>
             )}
           </div>
         )}
-        {filtered && !nav && <button className="pill clear-map" onClick={clear}>{visible.length} of {allSpots.length} spots. Clear filters</button>}
+        {filtered && !nav && (
+          <button className="pill clear-map" onClick={clear}>
+            {visible.length} of {allSpots.length} spots. Clear filters
+          </button>
+        )}
       </section>
 
       <aside className="panel">
-        {!liveSnap ? <p className="empty">Loading the Eastside…</p> : tab === "explore" ? (
+        {!liveSnap ? (
+          <p className="empty">Loading the Eastside…</p>
+        ) : tab === "explore" ? (
           <div className="view">
-            <h2 className="serif title"><span className="num">{total}</span> pulling up</h2>
+            <h2 className="serif title">
+              <span className="num">{total}</span> pulling up
+            </h2>
             <form className="searchbar" onSubmit={(e) => e.preventDefault()}>
               <Icon d="M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16Zm10-1-4.35-4.35" />
-              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search any Eastside store, cafe, grocery…" aria-label="Search Eastside spots" />
-              {search && <button type="button" className="link" onClick={() => setSearch("")} aria-label="Clear search">Clear</button>}
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search any Eastside store, cafe, grocery…"
+                aria-label="Search Eastside spots"
+              />
+              {search && (
+                <button type="button" className="link" onClick={() => setSearch("")} aria-label="Clear search">
+                  Clear
+                </button>
+              )}
             </form>
             <CategoryBar snap={liveSnap} school={school} spots={allSpots} value={category} onChange={setCategory} />
             <div className="scroller" role="group" aria-label="Lunch and transit filters">
@@ -336,17 +537,30 @@ export default function Home() {
                 30m Lunch ({schoolName(activeSchool)})
               </button>
               {TRANSIT_FILTERS.map((t) => (
-                <button key={t.id} className="chip transit" aria-pressed={transit === t.id} onClick={() => setTransit(transit === t.id ? null : t.id)}>
-                  <Icon size={13} d="M6 17V6a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v11H6Zm0-6h12M8 20v-3M16 20v-3" />{t.label}
+                <button
+                  key={t.id}
+                  className="chip transit"
+                  aria-pressed={transit === t.id}
+                  onClick={() => setTransit(transit === t.id ? null : t.id)}
+                >
+                  <Icon
+                    size={13}
+                    d="M6 17V6a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v11H6Zm0-6h12M8 20v-3M16 20v-3"
+                  />
+                  {t.label}
                 </button>
               ))}
             </div>
             {visible.map((s) => {
-              const v = velocity(liveSnap.live, s.id, school), n = count(liveSnap.live, s.id, school);
+              const v = velocity(liveSnap.live, s.id, school),
+                n = count(liveSnap.live, s.id, school);
               const owner = owners[s.id];
               return (
                 <button key={s.id} className="card venue" onClick={() => open(s.id)}>
-                  <span className="venue-top"><strong className="serif">{s.name}</strong><span className="num count-tag">{n}</span></span>
+                  <span className="venue-top">
+                    <strong className="serif">{s.name}</strong>
+                    <span className="num count-tag">{n}</span>
+                  </span>
                   <span className="meta">
                     <span>{s.kind}</span>
                     <span className="num">{s.range}</span>
@@ -355,23 +569,58 @@ export default function Home() {
                     <TurfPill owner={owner} />
                   </span>
                   <span className="meta">
-                    {v !== 0
-                      ? <span><span className="num">{v > 0 ? `+${v}` : v}</span> this hour</span>
-                      : <span>{pulse(s, liveSnap.live, school).energy} · Picks up {typicalBusyLabel(s)}</span>}
-                    {liveSnap.going === s.id && <span className="you">{liveSnap.goingVerified ? "GPS Verified ✓" : "Heading There"}</span>}
+                    {v !== 0 ? (
+                      <span>
+                        <span className="num">{v > 0 ? `+${v}` : v}</span> this hour
+                      </span>
+                    ) : (
+                      <span>
+                        {pulse(s, liveSnap.live, school).energy} · Picks up {typicalBusyLabel(s)}
+                      </span>
+                    )}
+                    {liveSnap.going === s.id && (
+                      <span className="you">{liveSnap.goingVerified ? "GPS Verified ✓" : "Heading There"}</span>
+                    )}
                   </span>
                   <TransitBadges spot={s} walkable={walkableFromEastlake(s)} />
                   <Sparkline spot={s} />
                 </button>
               );
             })}
-            {visible.length === 0 && <div className="empty"><p>No spots match these filters.</p><button className="secondary" onClick={clear}>Clear filters</button></div>}
-            <p className="fine">Places come from OpenStreetMap plus our curated Eastside list. {liveSnap.mode === "demo" ? "Crowds, friends and prices are sample data." : "Prices are unconfirmed samples."}</p>
+            {visible.length === 0 && (
+              <div className="empty">
+                <p>No spots match these filters.</p>
+                <button className="secondary" onClick={clear}>
+                  Clear filters
+                </button>
+              </div>
+            )}
+            <p className="fine">
+              Places come from OpenStreetMap plus our curated Eastside list.{" "}
+              {liveSnap.mode === "demo"
+                ? "Crowds, friends and prices are sample data."
+                : "Prices are unconfirmed samples."}
+            </p>
           </div>
         ) : tab === "foryou" ? (
-          <ForYouView snap={liveSnap} school={school} category={category} spots={allSpots} onCategory={setCategory} onOpen={open} />
+          <ForYouView
+            snap={liveSnap}
+            school={school}
+            category={category}
+            spots={allSpots}
+            onCategory={setCategory}
+            onOpen={open}
+          />
         ) : (
-          <LeaderboardView snap={liveSnap} school={school} spots={allSpots} onOpen={open} act={act} />
+          <LeaderboardView
+            snap={liveSnap}
+            school={school}
+            spots={allSpots}
+            themeConfig={themeConfig}
+            onOpenThemeStudio={() => setThemeStudioOpen(true)}
+            onOpen={open}
+            act={act}
+          />
         )}
       </aside>
 
@@ -379,16 +628,49 @@ export default function Home() {
 
       {tab === "explore" && !nav && (
         <div className="viewtoggle" role="group" aria-label="View">
-          {(["map", "list"] as const).map((v) => <button key={v} aria-pressed={view === v} onClick={() => { setView(v); close(); }}>{v === "map" ? "Map" : "List"}</button>)}
+          {(["map", "list"] as const).map((v) => (
+            <button
+              key={v}
+              aria-pressed={view === v}
+              onClick={() => {
+                setView(v);
+                close();
+              }}
+            >
+              {v === "map" ? "Map" : "List"}
+            </button>
+          ))}
         </div>
       )}
 
       <nav className="dock" aria-label="Main">
-        {([
-          ["explore", "Explore", "M12 21s-7-5.6-7-11a7 7 0 0 1 14 0c0 5.4-7 11-7 11Zm0-8.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"],
-          ["foryou", "For You", "M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3Z"],
-          ["leaderboard", "Leaderboard", "M5 20v-7M12 20V4M19 20v-11"],
-        ] as const).map(([id, label, d]) => <button key={id} aria-current={tab === id ? "page" : undefined} onClick={() => { setTab(id); close(); }}><Icon d={d} size={19} />{label}</button>)}
+        {(
+          [
+            [
+              "explore",
+              "Explore",
+              "M12 21s-7-5.6-7-11a7 7 0 0 1 14 0c0 5.4-7 11-7 11Zm0-8.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z",
+            ],
+            [
+              "foryou",
+              "For You",
+              "M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3Z",
+            ],
+            ["leaderboard", "Leaderboard", "M5 20v-7M12 20V4M19 20v-11"],
+          ] as const
+        ).map(([id, label, d]) => (
+          <button
+            key={id}
+            aria-current={tab === id ? "page" : undefined}
+            onClick={() => {
+              setTab(id);
+              close();
+            }}
+          >
+            <Icon d={d} size={19} />
+            {label}
+          </button>
+        ))}
       </nav>
 
       {selected && liveSnap && (
@@ -411,26 +693,43 @@ export default function Home() {
           onShare={() => shareMove(selected)}
         />
       )}
+      <ThemeStudio
+        open={themeStudioOpen}
+        config={themeConfig}
+        onChange={updateTheme}
+        onClose={() => setThemeStudioOpen(false)}
+      />
       {showOnboarding && (
         <Onboarding
           school={liveSnap.profile.school}
           reason={onboardReason}
           act={act}
-          onSkip={() => { setSkipOnboard(true); setOnboardReason(null); }}
+          onSkip={() => {
+            setSkipOnboard(true);
+            setOnboardReason(null);
+          }}
         />
       )}
-      {toast && <p className="toast" role="status">{toast}</p>}
+      {toast && (
+        <p className="toast" role="status">
+          {toast}
+        </p>
+      )}
     </main>
   );
 }
 
 function LivePill({ snap, offline, onRefresh }: { snap: Snapshot; offline: string | null; onRefresh: () => void }) {
   const [, tick] = useState(0);
-  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
   const age = Math.max(0, Math.round((Date.now() - snap.at) / 1000));
   return (
     <button className="livepill" onClick={onRefresh} title={offline ?? undefined} aria-label="Refresh now">
-      <i className={offline ? "off" : ""} />{offline ? "Offline" : snap.mode === "live" ? "Live" : "Demo"} • Updated <span className="num">{age}s</span> ago
+      <i className={offline ? "off" : ""} />
+      {offline ? "Offline" : snap.mode === "live" ? "Live" : "Demo"} • Updated <span className="num">{age}s</span> ago
       <Icon size={13} d="M20 11a8 8 0 1 0-2 6.5M20 4v7h-7" />
     </button>
   );
