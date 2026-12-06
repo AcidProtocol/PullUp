@@ -10,6 +10,7 @@ import SpotDrawer from "@/components/SpotDrawer";
 import { HoursBadge, Icon, LunchBadge, Sparkline, TransitBadges, TurfPill } from "@/components/ui";
 import type { Theme } from "@/components/PullUpMap3D";
 import { count, emptyLive, inCategory, pulse, rank, topWait, velocity, type VibeReactionId } from "@/lib/intel";
+import { fuzzyScore } from "@/lib/places";
 import { clock, feet, fetchRoute, guidance, metersBetween, type LngLat, type Mode, type Route } from "@/lib/route";
 import {
   EASTLAKE_HS, SCHOOLS, SPOTS, TRANSIT_FILTERS,
@@ -28,6 +29,7 @@ export default function Home() {
   const store = useRef<Store | null>(null);
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [catalog, setCatalog] = useState<Spot[]>(SPOTS);
+  const [remoteHits, setRemoteHits] = useState<Spot[]>([]);
   const [offline, setOffline] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>("day");
@@ -83,6 +85,21 @@ export default function Home() {
     deep.current = null;
   }, [catalog]);
 
+  useEffect(() => {
+    const q = search.trim();
+    if (q.length < 3) { setRemoteHits([]); return; }
+    const ac = new AbortController();
+    const t = setTimeout(() => {
+      fetch(`/api/places?q=${encodeURIComponent(q)}`, { signal: ac.signal })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (Array.isArray(d?.places)) setRemoteHits(d.places);
+        })
+        .catch(() => {});
+    }, 220);
+    return () => { clearTimeout(t); ac.abort(); };
+  }, [search]);
+
   const act = useCallback(async (fn: (s: Store) => Promise<void>, done?: string): Promise<boolean> => {
     try { await fn(store.current ?? getStore()); await refresh(); if (done) setToast(done); return true; }
     catch (e) { setToast(e instanceof Error ? e.message : "That didn't save. Try again."); return false; }
@@ -115,7 +132,7 @@ export default function Home() {
     navigator.geolocation.getCurrentPosition((p) => res([p.coords.longitude, p.coords.latitude]), () => res(null), { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 });
   });
   const startRoute = async (spotId: string, mode: Mode) => {
-    const s = catalog.find((x) => x.id === spotId)!;
+    const s = allSpots.find((x) => x.id === spotId)!;
     const id = ++request.current;
     setRouting(true); setRouteError(null);
     try {
@@ -136,42 +153,56 @@ export default function Home() {
   useEffect(() => {
     if (!nav || !me || !guide || guide.off < 70 || Date.now() - lastReroute.current < 20000) return;
     lastReroute.current = Date.now();
-    const s = catalog.find((x) => x.id === nav.spotId)!, id = request.current;
+    const s = allSpots.find((x) => x.id === nav.spotId)!, id = request.current;
     if (!s) return;
     fetchRoute(nav.route.mode, me, [s.lng, s.lat]).then((route) => id === request.current && setNav((n) => n && { ...n, route })).catch(() => {});
   }, [me]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const allSpots = useMemo(() => {
+    if (!remoteHits.length) return catalog;
+    const seen = new Set(catalog.map((s) => s.id));
+    return [...catalog, ...remoteHits.filter((r) => !seen.has(r.id))];
+  }, [catalog, remoteHits]);
+
   const liveSnap = useMemo(() => {
     if (!snap) return null;
     const live = { ...snap.live };
-    for (const s of catalog) if (!live[s.id]) live[s.id] = emptyLive();
+    for (const s of allSpots) if (!live[s.id]) live[s.id] = emptyLive();
     return { ...snap, live };
-  }, [snap, catalog]);
+  }, [snap, allSpots]);
 
   const activeSchool = school === "all" ? (liveSnap?.profile.school ?? "eastlake") : school;
 
   const visible = useMemo(() => {
     if (!liveSnap) return [];
-    const q = search.trim().toLowerCase();
-    const list = catalog.filter((s) =>
-      inCategory(s, category) &&
+    const q = search.trim();
+    const list = allSpots.filter((s) =>
+      (q.length >= 3 || inCategory(s, category)) &&
       (!transit || onTransit(s, transit)) &&
       (!lunchOnly || lunchDash(s, activeSchool, topWait(liveSnap.live, s.id)).tier !== "after") &&
-      (!q || `${s.name} ${s.kind} ${s.where}`.toLowerCase().includes(q)),
+      (!q || fuzzyScore(s, q) > 0),
     );
+    if (q) {
+      return [...list].sort((a, b) => fuzzyScore(b, q) - fuzzyScore(a, q) || count(liveSnap.live, b.id, school) - count(liveSnap.live, a.id, school));
+    }
     return rank(list, liveSnap.live, school);
-  }, [liveSnap, catalog, category, transit, lunchOnly, activeSchool, search, school]);
+  }, [liveSnap, allSpots, category, transit, lunchOnly, activeSchool, search, school]);
 
-  const counts = useMemo(() => Object.fromEntries(catalog.map((s) => [s.id, liveSnap ? count(liveSnap.live, s.id, school) : 0])), [liveSnap, catalog, school]);
-  const owners = useMemo(() => Object.fromEntries(catalog.map((s) => [s.id, liveSnap ? spotOwner(liveSnap.turf, s.id) : null])), [liveSnap, catalog]);
+  const counts = useMemo(() => Object.fromEntries(allSpots.map((s) => [s.id, liveSnap ? count(liveSnap.live, s.id, school) : 0])), [liveSnap, allSpots, school]);
+  const owners = useMemo(() => Object.fromEntries(allSpots.map((s) => [s.id, liveSnap ? spotOwner(liveSnap.turf, s.id) : null])), [liveSnap, allSpots]);
   const friends = useMemo(() => (liveSnap?.friends ?? []).filter((f) => school === "all" || f.school === school), [liveSnap, school]);
-  const selected = catalog.find((s) => s.id === selectedId) ?? null;
+  const selected = allSpots.find((s) => s.id === selectedId) ?? null;
   const mapSpots = useMemo(() => {
     if (!selected || visible.some((s) => s.id === selected.id)) return visible;
     return [...visible, selected];
   }, [visible, selected]);
 
-  const open = useCallback((id: string) => { setRouteError(null); setVerifyFeedback(null); setSelectedId(id); }, []);
+  const open = useCallback((id: string) => {
+    setRouteError(null);
+    setVerifyFeedback(null);
+    setSelectedId(id);
+    if (search.trim()) setView("map");
+  }, [search]);
   const close = useCallback(() => { request.current++; setRouting(false); setVerifying(false); setVerifyFeedback(null); setSelectedId(null); }, []);
   const filtered = category !== "trending" || !!transit || lunchOnly || !!search.trim();
   const clear = () => { setCategory("trending"); setTransit(null); setLunchOnly(false); setSearch(""); };
@@ -287,7 +318,7 @@ export default function Home() {
             )}
           </div>
         )}
-        {filtered && !nav && <button className="pill clear-map" onClick={clear}>{visible.length} of {catalog.length} spots. Clear filters</button>}
+        {filtered && !nav && <button className="pill clear-map" onClick={clear}>{visible.length} of {allSpots.length} spots. Clear filters</button>}
       </section>
 
       <aside className="panel">
@@ -296,9 +327,10 @@ export default function Home() {
             <h2 className="serif title"><span className="num">{total}</span> pulling up</h2>
             <form className="searchbar" onSubmit={(e) => e.preventDefault()}>
               <Icon d="M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16Zm10-1-4.35-4.35" />
-              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search cafes, boba, parks…" aria-label="Search Eastside spots" />
+              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search any Eastside store, cafe, grocery…" aria-label="Search Eastside spots" />
+              {search && <button type="button" className="link" onClick={() => setSearch("")} aria-label="Clear search">Clear</button>}
             </form>
-            <CategoryBar snap={liveSnap} school={school} spots={catalog} value={category} onChange={setCategory} />
+            <CategoryBar snap={liveSnap} school={school} spots={allSpots} value={category} onChange={setCategory} />
             <div className="scroller" role="group" aria-label="Lunch and transit filters">
               <button className="chip lunch-chip" aria-pressed={lunchOnly} onClick={() => setLunchOnly(!lunchOnly)}>
                 30m Lunch ({schoolName(activeSchool)})
@@ -337,9 +369,9 @@ export default function Home() {
             <p className="fine">Places come from OpenStreetMap plus our curated Eastside list. {liveSnap.mode === "demo" ? "Crowds, friends and prices are sample data." : "Prices are unconfirmed samples."}</p>
           </div>
         ) : tab === "foryou" ? (
-          <ForYouView snap={liveSnap} school={school} category={category} spots={catalog} onCategory={setCategory} onOpen={open} />
+          <ForYouView snap={liveSnap} school={school} category={category} spots={allSpots} onCategory={setCategory} onOpen={open} />
         ) : (
-          <LeaderboardView snap={liveSnap} school={school} spots={catalog} onOpen={open} act={act} />
+          <LeaderboardView snap={liveSnap} school={school} spots={allSpots} onOpen={open} act={act} />
         )}
       </aside>
 

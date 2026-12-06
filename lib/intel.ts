@@ -135,6 +135,7 @@ export function ask(question: string, live: LiveMap, f: SchoolFilter, spots: Spo
   const wants: CategoryId[] = [];
   if (/stud|homework|wifi|wi-fi|chill|quiet/.test(q)) wants.push("study");
   if (/boba|matcha|tea|coffee|drink/.test(q)) wants.push("boba");
+  if (/snack|grocery|pharmacy|cvs|safeway|qfc|trader|convenience|cookie|doughnut|donut/.test(q)) wants.push("snacks");
   if (/game/.test(q)) wants.push("postgame");
   if (/eat|food|pizza|hungry|late/.test(q)) wants.push("latenight");
   if (/outside|outdoor|view|lake|park|sunset/.test(q)) wants.push("outdoor");
