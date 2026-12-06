@@ -1,11 +1,25 @@
 "use client";
 import { hoursLabel, isOpenNow } from "@/lib/hours";
-import { forecast, localTime } from "@/lib/intel";
-import type { Spot } from "@/lib/spots";
+import { forecast, localTime, topWait, type LiveMap } from "@/lib/intel";
+import { lunchDash, schoolName, type SchoolId, type Spot } from "@/lib/spots";
 
 export function HoursBadge({ spot }: { spot: Spot }) {
   const open = isOpenNow(spot.openingHours);
   return <span className={`hours ${open === true ? "open" : open === false ? "shut" : "unk"}`}>{hoursLabel(open)}</span>;
+}
+
+export function LunchBadge({ spot, schoolId, live, detailed = false }: { spot: Spot; schoolId: SchoolId; live: LiveMap; detailed?: boolean }) {
+  const dash = lunchDash(spot, schoolId, topWait(live, spot.id));
+  return (
+    <span className={`lunch ${dash.tier}`} title={dash.detail}>
+      {dash.label}{detailed && dash.tier !== "after" ? ` · ${dash.detail}` : ""}
+    </span>
+  );
+}
+
+export function TurfPill({ owner }: { owner: SchoolId | null }) {
+  if (!owner) return null;
+  return <span className="turf-pill">{schoolName(owner)} Turf</span>;
 }
 
 export function Icon({ d, size = 16 }: { d: string; size?: number }) {
@@ -23,7 +37,7 @@ export function Sparkline({ spot }: { spot: Spot }) {
         <polyline points={v.map((n, k) => `${x(k)},${y(n)}`).join(" ")} />
         {i >= 0 && i < v.length && <circle cx={x(i)} cy={y(v[i])} r="2.5" />}
       </svg>
-      <small>Peaks <span className="num">{peak}</span></small>
+      <small>Peaks <span className="num">{spot.busyWindow ?? peak}</span></small>
     </span>
   );
 }

@@ -88,15 +88,30 @@ select.pill { appearance: none; -webkit-appearance: none; max-width: 122px; text
 .hours.open { color: #1f9d6b; }
 .hours.shut { color: var(--warn); }
 .hours.unk { color: var(--muted); font-weight: 600; }
-.cta-row { display: flex; gap: 8px; align-items: stretch; }
-.cta-row .primary { flex: 1.4; }
-.cta-row .share { flex: 1; min-height: 52px; border-radius: 16px; }
+.lunch { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 99px; font-size: 11px; font-weight: 700; width: fit-content; }
+.lunch.fits { background: rgba(31, 157, 107, 0.13); color: #158056; border: 1px solid rgba(31, 157, 107, 0.32); }
+.lunch.tight { background: rgba(217, 119, 6, 0.13); color: #b45309; border: 1px solid rgba(217, 119, 6, 0.35); }
+.lunch.after { background: var(--card); color: var(--muted); border: 1px solid var(--line); font-weight: 600; }
+:root[data-theme="evening"] .lunch.fits { color: #6ee7b7; border-color: rgba(110, 231, 183, 0.35); }
+:root[data-theme="evening"] .lunch.tight { color: #fcd34d; border-color: rgba(252, 211, 77, 0.35); }
+.turf-pill { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 99px; font-size: 10.5px; font-weight: 700; background: var(--gold-soft); color: var(--gold-text); border: 1px solid rgba(197, 155, 39, 0.45); }
+.drawer-actions { display: flex; flex-direction: column; gap: 6px; padding: 10px 0 4px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.cta-row { display: flex; gap: 6px; align-items: stretch; flex-wrap: wrap; }
+.cta-row .primary, .cta-row .rsvp { flex: 1 1 120px; min-height: 46px; border-radius: 14px; font-size: 13px; padding: 0 10px; }
+.cta-row .rsvp.active { background: var(--gold-soft); color: var(--gold-text); border-color: var(--gold); }
+.cta-row .share { flex: 0 0 auto; min-height: 46px; border-radius: 14px; padding: 0 13px; font-size: 12.5px; }
+.vibe-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.vibe-chip { height: 29px; padding: 0 10px; font-size: 11.5px; background: var(--bg); border-color: var(--line); color: var(--text); }
+.vibe-chip b { color: var(--gold-text); }
+.pb-28 { padding-bottom: 7rem; }
+.pb-safe { padding-bottom: calc(var(--safe-b) + 18px); }
+.skip-btn { align-self: center; padding: 8px 14px; font-size: 12.5px; font-weight: 700; color: var(--muted); text-decoration: underline; }
 .scrim { position: absolute; z-index: 70; inset: 0; background: rgba(12, 36, 27, 0.55); display: grid; place-items: center; padding: 20px; backdrop-filter: blur(10px); }
 .onboard { width: min(420px, 100%); background: var(--bg); border: 1px solid var(--line); border-radius: 24px; padding: 22px 20px 18px; display: flex; flex-direction: column; gap: 12px; box-shadow: var(--shadow); }
 .onboard h2 { font-size: 32px; line-height: 1.15; color: var(--head); }
 input:not([type="checkbox"]), select:not(.pill) { flex: 1; min-width: 0; height: 44px; padding: 0 14px; border-radius: 13px; border: 1px solid var(--line); background: var(--bg); font-size: 16px; }
 .field { display: flex; flex-direction: column; gap: 4px; font-weight: 600; }
-.field select { flex: none; }
+.field input, .field select { flex: none; width: 100%; }
 .pick { display: flex; flex-direction: column; text-align: left; border-top: 1px solid var(--line); padding-top: 8px; }
 .pick strong { font-size: 20px; }
 
@@ -142,6 +157,7 @@ input:not([type="checkbox"]), select:not(.pill) { flex: 1; min-width: 0; height:
 .pin b { min-width: 38px; height: 30px; padding: 0 9px; display: grid; place-items: center; border-radius: 99px; background: var(--primary); color: var(--on-primary); border: 2px solid var(--bg); font: 700 12.5px var(--font-mono), monospace; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.25); }
 .pin-squad b::after { content: ""; position: absolute; width: 11px; height: 11px; top: -3px; right: -3px; border-radius: 50%; background: var(--gold); animation: beacon 1.6s infinite; }
 .pin em { display: none; font-style: normal; white-space: nowrap; margin-top: 4px; padding: 1px 8px; border-radius: 7px; background: var(--bg); color: var(--text); font: 17px var(--font-serif), serif; }
+.pin small { margin-top: 2px; padding: 1px 6px; border-radius: 99px; background: var(--gold-soft); color: var(--gold-text); border: 1px solid rgba(197, 155, 39, 0.45); font-size: 9.5px; font-weight: 700; white-space: nowrap; }
 .pin-on { z-index: 4; }
 .pin-on em { display: block; }
 .pin-on b { background: var(--gold); color: #0c241b; }

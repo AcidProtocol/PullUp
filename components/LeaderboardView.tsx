@@ -1,9 +1,10 @@
 "use client";
 import { useState } from "react";
-import { SCHOOLS, schoolName, type SchoolFilter, type SchoolId, type Spot } from "@/lib/spots";
+import { SCHOOLS, schoolName, type District, type SchoolFilter, type SchoolId, type Spot } from "@/lib/spots";
 import type { Snapshot, Store } from "@/lib/supabase";
 
-type Props = { snap: Snapshot; school: SchoolFilter; spots: Spot[]; onOpen: (id: string) => void; act: (fn: (s: Store) => Promise<void>, done?: string) => void };
+type Props = { snap: Snapshot; school: SchoolFilter; spots: Spot[]; onOpen: (id: string) => void; act: (fn: (s: Store) => Promise<void>, done?: string) => Promise<boolean> };
+const DISTRICTS: District[] = ["LWSD", "Issaquah", "Bellevue", "Northshore"];
 
 export default function LeaderboardView({ snap, school, spots, onOpen, act }: Props) {
   const [board, setBoard] = useState<"turf" | "scouts">("turf");
@@ -19,7 +20,7 @@ export default function LeaderboardView({ snap, school, spots, onOpen, act }: Pr
   const max = Math.max(1, standings[0].visits);
 
   return (
-    <div className="view">
+    <div className="view pb-28">
       <h2 className="serif title">Leaderboard</h2>
       <div className="seg" role="group" aria-label="Board">
         <button aria-pressed={board === "turf"} onClick={() => setBoard("turf")}>School Turf Wars</button>
@@ -28,7 +29,7 @@ export default function LeaderboardView({ snap, school, spots, onOpen, act }: Pr
 
       {board === "turf" ? (
         <>
-          <p className="fine">Visits since Monday. One per person, per spot, per day.{snap.mode === "demo" && " Sample standings."}</p>
+          <p className="fine">GPS-verified visits since Monday. One per person, per spot, per day.{snap.mode === "demo" && " Sample standings."}</p>
           <ol className="board">
             {standings.map((s, i) => (
               <li key={s.id} className={s.id === school ? "mine" : ""}>
@@ -44,7 +45,7 @@ export default function LeaderboardView({ snap, school, spots, onOpen, act }: Pr
         </>
       ) : (
         <>
-          <p className="fine">5 points for a check-in (once per spot per day), 3 for a crowd report. Check-ins are self-reported.</p>
+          <p className="fine">10 points for a GPS-verified check-in (within 650 ft, once per spot per 12h), 3 for a crowd report.</p>
           <ol className="board">
             {snap.scouts.length === 0 && <li>No scouts yet. Pull up somewhere to start the board.</li>}
             {snap.scouts.map((s, i) => (
@@ -67,7 +68,11 @@ export default function LeaderboardView({ snap, school, spots, onOpen, act }: Pr
         <p className="fine">Use a nickname, not your full name.</p>
         <label className="field">Your school
           <select value={snap.profile.school} onChange={(e) => act((s) => s.saveProfile({ school: e.target.value as SchoolId }))}>
-            {SCHOOLS.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {DISTRICTS.map((d) => (
+              <optgroup key={d} label={d}>
+                {SCHOOLS.filter((s) => s.district === d).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </optgroup>
+            ))}
           </select>
         </label>
         <div className="inline">

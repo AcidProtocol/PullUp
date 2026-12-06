@@ -3,13 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { CENTER, type Spot } from "@/lib/spots";
+import { CENTER, schoolName, type SchoolId, type Spot } from "@/lib/spots";
 import type { Friend, Squad } from "@/lib/supabase";
 import type { LngLat, Route } from "@/lib/route";
 
 export type Theme = "day" | "evening";
 type Props = {
-  theme: Theme; spots: Spot[]; counts: Record<string, number>; selectedId: string | null;
+  theme: Theme; spots: Spot[]; counts: Record<string, number>; owners?: Record<string, SchoolId | null>; selectedId: string | null;
   friends: Friend[]; squads: Squad[]; me: LngLat | null; ghost: boolean; route: Route | null;
   navPoint: LngLat | null; onSelect: (id: string) => void;
 };
@@ -73,7 +73,7 @@ function el(cls: string, parts: [string, string][], label: string, onClick?: () 
   return node;
 }
 
-export default function PullUpMap3D({ theme, spots, counts, selectedId, friends, squads, me, ghost, route, navPoint, onSelect }: Props) {
+export default function PullUpMap3D({ theme, spots, counts, owners = {}, selectedId, friends, squads, me, ghost, route, navPoint, onSelect }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<maplibregl.Map | null>(null);
   const [styleTick, setStyleTick] = useState(0);
@@ -111,8 +111,11 @@ export default function PullUpMap3D({ theme, spots, counts, selectedId, friends,
     for (const s of spots) {
       const n = counts[s.id] ?? 0;
       const squad = squads.some((q) => q.spotId === s.id);
+      const owner = owners[s.id];
+      const parts: [string, string][] = [["b", String(n)], ["em", s.name]];
+      if (owner) parts.push(["small", `${schoolName(owner)} Turf`]);
       add(el(`pin${s.id === selectedId ? " pin-on" : ""}${squad ? " pin-squad" : ""}`,
-        [["b", String(n)], ["em", s.name]], `${s.name}, ${n} pulling up`, () => select.current(s.id)), lngLat(s));
+        parts, `${s.name}, ${n} pulling up${owner ? `, ${schoolName(owner)} Turf` : ""}`, () => select.current(s.id)), lngLat(s));
     }
     friends.forEach((f, i) => {
       const s = spots.find((x) => x.id === f.spotId);
@@ -121,7 +124,7 @@ export default function PullUpMap3D({ theme, spots, counts, selectedId, friends,
         lngLat(s), [i % 2 ? 40 : -40, -30]);
     });
     return () => made.forEach((x) => x.remove());
-  }, [map, spots, counts, selectedId, friends, squads]);
+  }, [map, spots, counts, owners, selectedId, friends, squads]);
 
   // You
   useEffect(() => {

@@ -1,19 +1,33 @@
 // On-device intelligence: deterministic rules over live aggregates. No third-party AI service.
-import { CATEGORIES, SPOTS, schoolName, walkableFromEastlake, type CategoryId, type SchoolFilter, type SchoolId, type Spot } from "./spots";
+import { CATEGORIES, SPOTS, schoolName, typicalBusyLabel, walkableFromEastlake, type CategoryId, type SchoolFilter, type SchoolId, type Spot } from "./spots";
 
 export type Wait = "none" | "short" | "long";
 export type Noise = "quiet" | "buzzing" | "loud";
 export type Report = { wait: Wait; noise: Noise; linger: boolean };
+export type VibeReactionId = "packed" | "fast" | "study" | "strict";
+
+export const VIBE_REACTIONS: { id: VibeReactionId; emoji: string; label: string; report: Report }[] = [
+  { id: "packed", emoji: "🔥", label: "Packed", report: { wait: "long", noise: "loud", linger: false } },
+  { id: "fast", emoji: "⚡", label: "Fast Line", report: { wait: "none", noise: "buzzing", linger: true } },
+  { id: "study", emoji: "📚", label: "Good to Study", report: { wait: "none", noise: "quiet", linger: true } },
+  { id: "strict", emoji: "🚫", label: "Strict Staff", report: { wait: "short", noise: "quiet", linger: false } },
+];
 
 export type SpotLive = {
   now: Partial<Record<SchoolId, number>>;
   hourAgo: Partial<Record<SchoolId, number>>;
-  reports: { wait: Partial<Record<Wait, number>>; noise: Partial<Record<Noise, number>>; lingerYes: number; total: number };
+  reports: {
+    wait: Partial<Record<Wait, number>>;
+    noise: Partial<Record<Noise, number>>;
+    lingerYes: number;
+    total: number;
+    reactions?: Partial<Record<VibeReactionId, number>>;
+  };
 };
 export type LiveMap = Record<string, SpotLive>;
 export type Weather = { tempF: number; raining: boolean; code?: number; sky?: string } | null;
 
-export const emptyLive = (): SpotLive => ({ now: {}, hourAgo: {}, reports: { wait: {}, noise: {}, lingerYes: 0, total: 0 } });
+export const emptyLive = (): SpotLive => ({ now: {}, hourAgo: {}, reports: { wait: {}, noise: {}, lingerYes: 0, total: 0, reactions: {} } });
 
 const sum = (r: Partial<Record<SchoolId, number>>, f: SchoolFilter) =>
   f === "all" ? Object.values(r).reduce((a, b) => a + (b ?? 0), 0) : r[f] ?? 0;
@@ -37,16 +51,28 @@ function top<K extends string>(r: Partial<Record<K, number>>): K | null {
   return e && e[1] > 0 ? e[0] : null;
 }
 
+export function topWait(live: LiveMap, spotId: string): Wait | null {
+  return top<Wait>(live[spotId]?.reports.wait ?? {});
+}
+
 export function pulse(spot: Spot, live: LiveMap, f: SchoolFilter) {
   const n = count(live, spot.id, f), v = velocity(live, spot.id, f);
   const r = live[spot.id]?.reports ?? emptyLive().reports;
-  const energy = v >= 5 ? "Filling up fast" : v >= 2 ? "Picking up" : v <= -3 ? "Winding down" : n >= 15 ? "Steady crowd" : "Mellow";
+  const energy = v >= 5 ? "Filling up fast" : v >= 2 ? "Picking up" : v <= -3 ? "Winding down" : n >= 15 ? "Steady crowd" : n > 0 ? "Light crowd" : "Quiet right now";
   const w = top<Wait>(r.wait), z = top<Noise>(r.noise);
-  const wait = w === "long" ? "15+ min wait" : w === "short" ? "5–10 min wait" : w === "none" ? "No wait" : "Wait unknown";
-  const noise = z === "quiet" ? "Quiet enough to study" : z === "buzzing" ? "Chatty, headphones help" : z === "loud" ? "Loud, not for studying" : "Noise unknown";
-  const linger = r.total < 3 ? "Not enough reports on lingering" : r.lingerYes / r.total >= 0.6 ? "Students say lingering is fine" : "Order something if you stay";
-  const basis = r.total ? `Based on ${r.total} recent report${r.total === 1 ? "" : "s"}` : "No recent reports yet";
-  return { energy, wait, noise, linger, basis, summary: `${energy}. ${wait}. ${noise}.` };
+  const wait = w === "long" ? "15+ min wait" : w === "short" ? "5–10 min wait" : w === "none" ? "No wait" : null;
+  const noise = z === "quiet" ? "Quiet enough to study" : z === "buzzing" ? "Chatty, headphones help" : z === "loud" ? "Loud, not for studying" : null;
+  const linger = r.total === 0
+    ? `Usually picks up ${typicalBusyLabel(spot)}`
+    : r.total < 3
+      ? `Early consensus (${r.total} report${r.total === 1 ? "" : "s"})`
+      : r.lingerYes / r.total >= 0.6
+        ? "Students say lingering is fine"
+        : "Order something if you stay";
+  const basis = r.total ? `Based on ${r.total} recent report${r.total === 1 ? "" : "s"}` : "No live vibe reports yet — tap a quick reaction below";
+  const parts = [energy, wait, noise].filter(Boolean);
+  const summary = r.total === 0 ? `${energy} · Usually picks up ${typicalBusyLabel(spot)}.` : `${parts.join(". ")}.`;
+  return { energy, wait, noise, linger, basis, summary };
 }
 
 export function localTime(d = new Date()) {

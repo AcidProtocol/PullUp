@@ -7,17 +7,22 @@ import ForYouView from "@/components/ForYouView";
 import LeaderboardView from "@/components/LeaderboardView";
 import Onboarding, { needsOnboarding } from "@/components/Onboarding";
 import SpotDrawer from "@/components/SpotDrawer";
-import { HoursBadge, Icon, Sparkline, TransitBadges } from "@/components/ui";
+import { HoursBadge, Icon, LunchBadge, Sparkline, TransitBadges, TurfPill } from "@/components/ui";
 import type { Theme } from "@/components/PullUpMap3D";
-import { count, emptyLive, inCategory, pulse, rank, velocity } from "@/lib/intel";
+import { count, emptyLive, inCategory, pulse, rank, topWait, velocity, type VibeReactionId } from "@/lib/intel";
 import { clock, feet, fetchRoute, guidance, metersBetween, type LngLat, type Mode, type Route } from "@/lib/route";
-import { EASTLAKE_HS, SCHOOLS, SPOTS, TRANSIT_FILTERS, onTransit, walkableFromEastlake, type CategoryId, type SchoolFilter, type Spot, type TransitId } from "@/lib/spots";
-import { demo, getStore, type Snapshot, type Store } from "@/lib/supabase";
+import {
+  EASTLAKE_HS, SCHOOLS, SPOTS, TRANSIT_FILTERS,
+  lunchDash, onTransit, schoolName, typicalBusyLabel, walkableFromEastlake,
+  type CategoryId, type District, type SchoolFilter, type Spot, type TransitId,
+} from "@/lib/spots";
+import { demo, getStore, spotOwner, type Snapshot, type Store } from "@/lib/supabase";
 
 const PullUpMap3D = dynamic(() => import("@/components/PullUpMap3D"), { ssr: false, loading: () => <div className="map map-loading">Loading map…</div> });
 
 type Tab = "explore" | "foryou" | "leaderboard";
 const SCHOOL_START: LngLat = [EASTLAKE_HS[1], EASTLAKE_HS[0]];
+const DISTRICTS: District[] = ["LWSD", "Issaquah", "Bellevue", "Northshore"];
 
 export default function Home() {
   const store = useRef<Store | null>(null);
@@ -31,12 +36,17 @@ export default function Home() {
   const [school, setSchool] = useState<SchoolFilter>("all");
   const [category, setCategory] = useState<CategoryId>("trending");
   const [transit, setTransit] = useState<TransitId | null>(null);
+  const [lunchOnly, setLunchOnly] = useState(false);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [me, setMe] = useState<LngLat | null>(null);
   const [nav, setNav] = useState<{ route: Route; spotId: string; gps: boolean; step: number } | null>(null);
   const [routing, setRouting] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
+  const [verifying, setVerifying] = useState(false);
+  const [verifyFeedback, setVerifyFeedback] = useState<string | null>(null);
+  const [skipOnboard, setSkipOnboard] = useState(false);
+  const [onboardReason, setOnboardReason] = useState<string | null>(null);
   const lastReroute = useRef(0);
   const request = useRef(0);
   const deep = useRef<string | null>(null);
@@ -73,9 +83,9 @@ export default function Home() {
     deep.current = null;
   }, [catalog]);
 
-  const act = useCallback(async (fn: (s: Store) => Promise<void>, done?: string) => {
-    try { await fn(store.current ?? getStore()); await refresh(); if (done) setToast(done); }
-    catch (e) { setToast(e instanceof Error ? e.message : "That didn't save. Try again."); }
+  const act = useCallback(async (fn: (s: Store) => Promise<void>, done?: string): Promise<boolean> => {
+    try { await fn(store.current ?? getStore()); await refresh(); if (done) setToast(done); return true; }
+    catch (e) { setToast(e instanceof Error ? e.message : "That didn't save. Try again."); return false; }
   }, [refresh]);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }, [toast]);
 
@@ -102,7 +112,7 @@ export default function Home() {
   /* Navigation */
   const locate = () => new Promise<LngLat | null>((res) => {
     if (!navigator.geolocation) return res(null);
-    navigator.geolocation.getCurrentPosition((p) => res([p.coords.longitude, p.coords.latitude]), () => res(null), { timeout: 8000, maximumAge: 15000 });
+    navigator.geolocation.getCurrentPosition((p) => res([p.coords.longitude, p.coords.latitude]), () => res(null), { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 });
   });
   const startRoute = async (spotId: string, mode: Mode) => {
     const s = catalog.find((x) => x.id === spotId)!;
@@ -138,25 +148,84 @@ export default function Home() {
     return { ...snap, live };
   }, [snap, catalog]);
 
+  const activeSchool = school === "all" ? (liveSnap?.profile.school ?? "eastlake") : school;
+
   const visible = useMemo(() => {
     if (!liveSnap) return [];
     const q = search.trim().toLowerCase();
-    const list = catalog.filter((s) => inCategory(s, category) && (!transit || onTransit(s, transit)) &&
-      (!q || `${s.name} ${s.kind} ${s.where}`.toLowerCase().includes(q)));
+    const list = catalog.filter((s) =>
+      inCategory(s, category) &&
+      (!transit || onTransit(s, transit)) &&
+      (!lunchOnly || lunchDash(s, activeSchool, topWait(liveSnap.live, s.id)).tier !== "after") &&
+      (!q || `${s.name} ${s.kind} ${s.where}`.toLowerCase().includes(q)),
+    );
     return rank(list, liveSnap.live, school);
-  }, [liveSnap, catalog, category, transit, search, school]);
+  }, [liveSnap, catalog, category, transit, lunchOnly, activeSchool, search, school]);
+
   const counts = useMemo(() => Object.fromEntries(catalog.map((s) => [s.id, liveSnap ? count(liveSnap.live, s.id, school) : 0])), [liveSnap, catalog, school]);
+  const owners = useMemo(() => Object.fromEntries(catalog.map((s) => [s.id, liveSnap ? spotOwner(liveSnap.turf, s.id) : null])), [liveSnap, catalog]);
   const friends = useMemo(() => (liveSnap?.friends ?? []).filter((f) => school === "all" || f.school === school), [liveSnap, school]);
   const selected = catalog.find((s) => s.id === selectedId) ?? null;
   const mapSpots = useMemo(() => {
     if (!selected || visible.some((s) => s.id === selected.id)) return visible;
     return [...visible, selected];
   }, [visible, selected]);
-  const open = useCallback((id: string) => { setRouteError(null); setSelectedId(id); }, []);
-  const close = useCallback(() => { request.current++; setRouting(false); setSelectedId(null); }, []);
-  const filtered = category !== "trending" || !!transit || !!search.trim();
-  const clear = () => { setCategory("trending"); setTransit(null); setSearch(""); };
+
+  const open = useCallback((id: string) => { setRouteError(null); setVerifyFeedback(null); setSelectedId(id); }, []);
+  const close = useCallback(() => { request.current++; setRouting(false); setVerifying(false); setVerifyFeedback(null); setSelectedId(null); }, []);
+  const filtered = category !== "trending" || !!transit || lunchOnly || !!search.trim();
+  const clear = () => { setCategory("trending"); setTransit(null); setLunchOnly(false); setSearch(""); };
   const total = visible.reduce((n, s) => n + counts[s.id], 0);
+
+  const requireProfile = (reason: string) => {
+    if (liveSnap && needsOnboarding(liveSnap.profile.username)) {
+      setOnboardReason(reason);
+      setSkipOnboard(false);
+      return false;
+    }
+    return true;
+  };
+
+  const handleHeadingThere = async (spotId: string) => {
+    if (!requireProfile("Set your name & school to RSVP or Pull Up.")) return;
+    const leaving = liveSnap?.going === spotId;
+    await act((s) => s.checkIn(leaving ? null : spotId), leaving ? "Move ended" : "Marked as Heading There (no points)");
+  };
+
+  const handleVerifyHere = async (spot: Spot) => {
+    if (!requireProfile("Set your name & school to verify & earn +10 pts.")) return;
+    setVerifying(true);
+    setVerifyFeedback(null);
+    try {
+      const pos = await locate();
+      if (!pos) {
+        const msg = "Turn on location access so we can verify you're within 650 ft of this spot.";
+        setVerifyFeedback(msg);
+        setToast(msg);
+        return;
+      }
+      setMe(pos);
+      await (store.current ?? getStore()).verifyCheckIn(spot, [pos[1], pos[0]]);
+      await refresh();
+      setToast("GPS Verified! +10 pts & Turf Wars");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Could not verify location.";
+      setVerifyFeedback(msg);
+      setToast(msg);
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const handleReactVibe = async (spotId: string, reaction: VibeReactionId) => {
+    if (!requireProfile("Set your name & school to post a vibe reaction.")) return;
+    await act((s) => s.reactVibe(spotId, reaction), "Vibe updated");
+  };
+
+  const handleDropSquad = async (spotId: string, msg: string): Promise<boolean> => {
+    if (!requireProfile("Set your name & school to drop a Squad beacon.")) return false;
+    return act((s) => s.dropSquad(spotId, msg), "Beacon up for 2 hours");
+  };
 
   const shareMove = async (spot: Spot) => {
     const url = `${window.location.origin}/?spot=${encodeURIComponent(spot.id)}`;
@@ -171,6 +240,7 @@ export default function Home() {
   const stepIndex = guide ? guide.index : nav?.step ?? 0;
   const navStep = nav?.route.steps[stepIndex];
   const navPoint: LngLat | null = nav ? (nav.gps ? me : nav.step > 1 ? navStep!.at : null) : null;
+  const showOnboarding = !!liveSnap && needsOnboarding(liveSnap.profile.username) && !skipOnboard;
 
   return (
     <main className="app" data-view={view} data-tab={tab} data-nav={!!nav}>
@@ -179,7 +249,11 @@ export default function Home() {
         <div className="header-actions">
           <select className="pill" value={school} onChange={(e) => setSchool(e.target.value as SchoolFilter)} aria-label="School filter">
             <option value="all">All Eastside</option>
-            {SCHOOLS.map((s) => <option key={s.id} value={s.id}>{s.short}</option>)}
+            {DISTRICTS.map((d) => (
+              <optgroup key={d} label={d}>
+                {SCHOOLS.filter((s) => s.district === d).map((s) => <option key={s.id} value={s.id}>{s.short}</option>)}
+              </optgroup>
+            ))}
           </select>
           <button className="pill icon" onClick={flipTheme} aria-label={theme === "day" ? "Switch to Evening mode" : "Switch to Day mode"}>
             <Icon d={theme === "day" ? "M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z" : "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19"} />
@@ -191,7 +265,7 @@ export default function Home() {
       </header>
 
       <section className="mapwrap" aria-label="Map">
-        {liveSnap && <PullUpMap3D theme={theme} spots={mapSpots} counts={counts} selectedId={selectedId} friends={friends} squads={liveSnap.squads}
+        {liveSnap && <PullUpMap3D theme={theme} spots={mapSpots} counts={counts} owners={owners} selectedId={selectedId} friends={friends} squads={liveSnap.squads}
           me={me ?? SCHOOL_START} ghost={ghost} route={nav?.route ?? null} navPoint={navPoint} onSelect={open} />}
         {nav && navStep && (
           <div className="navbanner" role="region" aria-label="Turn-by-turn navigation">
@@ -225,20 +299,42 @@ export default function Home() {
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search cafes, boba, parks…" aria-label="Search Eastside spots" />
             </form>
             <CategoryBar snap={liveSnap} school={school} spots={catalog} value={category} onChange={setCategory} />
-            <div className="scroller" role="group" aria-label="Transit">
-              {TRANSIT_FILTERS.map((t) => <button key={t.id} className="chip transit" aria-pressed={transit === t.id} onClick={() => setTransit(transit === t.id ? null : t.id)}><Icon size={13} d="M6 17V6a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v11H6Zm0-6h12M8 20v-3M16 20v-3" />{t.label}</button>)}
-            </div>
-            {visible.map((s) => { const v = velocity(liveSnap.live, s.id, school); return (
-              <button key={s.id} className="card venue" onClick={() => open(s.id)}>
-                <span className="venue-top"><strong className="serif">{s.name}</strong><span className="num count-tag">{counts[s.id]}</span></span>
-                <span className="meta">{s.kind}<span className="num">{s.range}</span><HoursBadge spot={s} /><span><span className="num">{v > 0 ? `+${v}` : v}</span> this hour</span></span>
-                <span className="meta">{pulse(s, liveSnap.live, school).energy}{liveSnap.going === s.id && <span className="you">You&apos;re pulling up</span>}</span>
-                <TransitBadges spot={s} walkable={walkableFromEastlake(s)} />
-                <Sparkline spot={s} />
+            <div className="scroller" role="group" aria-label="Lunch and transit filters">
+              <button className="chip lunch-chip" aria-pressed={lunchOnly} onClick={() => setLunchOnly(!lunchOnly)}>
+                30m Lunch ({schoolName(activeSchool)})
               </button>
-            ); })}
+              {TRANSIT_FILTERS.map((t) => (
+                <button key={t.id} className="chip transit" aria-pressed={transit === t.id} onClick={() => setTransit(transit === t.id ? null : t.id)}>
+                  <Icon size={13} d="M6 17V6a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v11H6Zm0-6h12M8 20v-3M16 20v-3" />{t.label}
+                </button>
+              ))}
+            </div>
+            {visible.map((s) => {
+              const v = velocity(liveSnap.live, s.id, school), n = count(liveSnap.live, s.id, school);
+              const owner = owners[s.id];
+              return (
+                <button key={s.id} className="card venue" onClick={() => open(s.id)}>
+                  <span className="venue-top"><strong className="serif">{s.name}</strong><span className="num count-tag">{n}</span></span>
+                  <span className="meta">
+                    <span>{s.kind}</span>
+                    <span className="num">{s.range}</span>
+                    <HoursBadge spot={s} />
+                    <LunchBadge spot={s} schoolId={activeSchool} live={liveSnap.live} />
+                    <TurfPill owner={owner} />
+                  </span>
+                  <span className="meta">
+                    {v !== 0
+                      ? <span><span className="num">{v > 0 ? `+${v}` : v}</span> this hour</span>
+                      : <span>{pulse(s, liveSnap.live, school).energy} · Picks up {typicalBusyLabel(s)}</span>}
+                    {liveSnap.going === s.id && <span className="you">{liveSnap.goingVerified ? "GPS Verified ✓" : "Heading There"}</span>}
+                  </span>
+                  <TransitBadges spot={s} walkable={walkableFromEastlake(s)} />
+                  <Sparkline spot={s} />
+                </button>
+              );
+            })}
             {visible.length === 0 && <div className="empty"><p>No spots match these filters.</p><button className="secondary" onClick={clear}>Clear filters</button></div>}
-            <p className="fine">Places come from OpenStreetMap plus our curated list. {liveSnap.mode === "demo" ? "Crowds, friends and prices are sample data." : "Prices are unconfirmed samples."}</p>
+            <p className="fine">Places come from OpenStreetMap plus our curated Eastside list. {liveSnap.mode === "demo" ? "Crowds, friends and prices are sample data." : "Prices are unconfirmed samples."}</p>
           </div>
         ) : tab === "foryou" ? (
           <ForYouView snap={liveSnap} school={school} category={category} spots={catalog} onCategory={setCategory} onOpen={open} />
@@ -263,9 +359,34 @@ export default function Home() {
         ] as const).map(([id, label, d]) => <button key={id} aria-current={tab === id ? "page" : undefined} onClick={() => { setTab(id); close(); }}><Icon d={d} size={19} />{label}</button>)}
       </nav>
 
-      {selected && liveSnap && <SpotDrawer key={selected.id} spot={selected} snap={liveSnap} school={school} routing={routing} routeError={routeError}
-        onClose={close} onRoute={(m) => startRoute(selected.id, m)} act={act} onShare={() => shareMove(selected)} />}
-      {liveSnap && needsOnboarding(liveSnap.profile.username) && <Onboarding school={liveSnap.profile.school} act={act} />}
+      {selected && liveSnap && (
+        <SpotDrawer
+          key={selected.id}
+          spot={selected}
+          snap={liveSnap}
+          school={school}
+          routing={routing}
+          routeError={routeError}
+          verifying={verifying}
+          verifyFeedback={verifyFeedback}
+          onClose={close}
+          onRoute={(m) => startRoute(selected.id, m)}
+          onHeadingThere={() => handleHeadingThere(selected.id)}
+          onVerify={() => handleVerifyHere(selected)}
+          onReact={(rx) => handleReactVibe(selected.id, rx)}
+          onDropSquad={(msg) => handleDropSquad(selected.id, msg)}
+          act={act}
+          onShare={() => shareMove(selected)}
+        />
+      )}
+      {showOnboarding && (
+        <Onboarding
+          school={liveSnap.profile.school}
+          reason={onboardReason}
+          act={act}
+          onSkip={() => { setSkipOnboard(true); setOnboardReason(null); }}
+        />
+      )}
       {toast && <p className="toast" role="status">{toast}</p>}
     </main>
   );

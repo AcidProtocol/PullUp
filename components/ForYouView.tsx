@@ -1,10 +1,10 @@
 "use client";
 import { useEffect, useState } from "react";
 import CategoryBar from "./CategoryBar";
-import { HoursBadge, Sparkline } from "./ui";
+import { HoursBadge, LunchBadge, Sparkline, TurfPill } from "./ui";
 import { ask, count, inCategory, planMove, pulse, rankSmart, velocity, type Weather } from "@/lib/intel";
-import { schoolName, type CategoryId, type SchoolFilter, type Spot } from "@/lib/spots";
-import type { Snapshot } from "@/lib/supabase";
+import { schoolName, typicalBusyLabel, type CategoryId, type SchoolFilter, type Spot } from "@/lib/spots";
+import { spotOwner, type Snapshot } from "@/lib/supabase";
 
 type Props = { snap: Snapshot; school: SchoolFilter; category: CategoryId; spots: Spot[]; onCategory: (c: CategoryId) => void; onOpen: (id: string) => void };
 type Plan = ReturnType<typeof planMove>;
@@ -50,6 +50,8 @@ export default function ForYouView({ snap, school, category, spots, onCategory, 
     ? [...matching].sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity) || a.name.localeCompare(b.name))
     : rankSmart(matching, snap.live, school, sky);
 
+  const activeSchool = school === "all" ? snap.profile.school : school;
+
   return (
     <div className="view">
       <h2 className="serif title">For You</h2>
@@ -78,14 +80,28 @@ export default function ForYouView({ snap, school, category, spots, onCategory, 
       <p className="fine">Answers come from PullUp&apos;s own rules over crowd data, school hours, and live Sammamish weather. Nothing is sent to an AI company.</p>
 
       <CategoryBar snap={snap} school={school} spots={spots} value={category} onChange={onCategory} />
-      {feed.map((s) => { const v = velocity(snap.live, s.id, school); return (
-        <button key={s.id} className="card venue" onClick={() => onOpen(s.id)}>
-          <span className="venue-top"><strong className="serif">{s.name}</strong><span className="num count-tag">{count(snap.live, s.id, school)}</span></span>
-          <span className="meta">{s.kind}<span className="num">{s.range}</span><HoursBadge spot={s} /><span><span className="num">{v > 0 ? `+${v}` : v}</span> this hour, {schoolName(school)}</span></span>
-          <span>{pulse(s, snap.live, school).summary}</span>
-          <Sparkline spot={s} />
-        </button>
-      ); })}
+      {feed.map((s) => {
+        const v = velocity(snap.live, s.id, school), n = count(snap.live, s.id, school);
+        const owner = spotOwner(snap.turf, s.id);
+        return (
+          <button key={s.id} className="card venue" onClick={() => onOpen(s.id)}>
+            <span className="venue-top"><strong className="serif">{s.name}</strong><span className="num count-tag">{n}</span></span>
+            <span className="meta">
+              <span>{s.kind}</span>
+              <span className="num">{s.range}</span>
+              <HoursBadge spot={s} />
+              <LunchBadge spot={s} schoolId={activeSchool} live={snap.live} />
+              <TurfPill owner={owner} />
+            </span>
+            <span className="meta">
+              {v !== 0
+                ? <span><span className="num">{v > 0 ? `+${v}` : v}</span> this hour, {schoolName(school)}</span>
+                : <span>{pulse(s, snap.live, school).energy} · Picks up {typicalBusyLabel(s)}</span>}
+            </span>
+            <Sparkline spot={s} />
+          </button>
+        );
+      })}
     </div>
   );
 }

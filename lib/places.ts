@@ -67,7 +67,7 @@ function osmToSpot(el: OsmEl): Spot | null {
   if (typeof lat !== "number" || typeof lng !== "number") return null;
   if (miles(SAMMAMISH, [lat, lng]) > RADIUS_M / 1609.34 + 0.2) return null;
   const meta = kindOf(tags);
-  const hours = tags.opening_hours;
+  const hours = tags.opening_hours || (meta.kind === "Park" ? "sunrise-sunset" : undefined);
   return {
     id: `osm-${el.type}-${el.id}`,
     name,
